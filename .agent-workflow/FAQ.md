@@ -1,0 +1,264 @@
+# Disciplined Workflow — FAQ
+
+This repository uses a **disciplined, human-gated delivery workflow**. Its whole point
+is that an AI never edits your source code until a human has explicitly approved a
+written plan, and that the change is then verified and reviewed by *independent* agents
+that are not allowed to fix things. Work happens in small, bounded iterations called
+**runs**.
+
+> **Read this first:** `.agent-workflow/instructions.md` (the non-negotiable rules) and
+> `.agent-workflow/config.yml` (the tunable knobs). This FAQ explains the *why* and the
+> *how*; those two files are the authority.
+
+---
+
+## Getting started
+
+### What is this workflow and why would I use it?
+
+It's a fixed pipeline of phases — recap → plan → **approval** → execute → retest →
+review → changelog → complete — where every source change must pass a human approval
+gate and then survive independent verification and review. You use it when you want
+strong guarantees that nothing ships unplanned, untested, or unreviewed. The rules are
+actively enforced by hooks (see "What can the AI never do here?"), not just by
+convention.
+
+### What do I run first?
+
+`/workflow-init new` or `/workflow-init existing` (one time per repository). This creates
+the missing `.agent-workflow/` scaffolding and writes `project-profile.json` from
+observed facts. It never overwrites your existing requirements, architecture, profile,
+or user files without approval (`.claude/commands/workflow-init.md`).
+
+### What's the difference between `new` and `existing` init mode?
+
+- **`existing`** inspects your manifests, lockfiles, CI, test locations, and Git state,
+  then records what it *observed* into `project-profile.json`. Unknown commands are
+  recorded as `null` — it will not guess or run install/build/test commands.
+- **`new`** creates a `requirements/requirements.md` from the template (if absent) and
+  records `mode: new`.
+
+### What's the very first thing I should do after init?
+
+Fill in the real commands in `.agent-workflow/project-profile.json`. Right now this repo
+is in `mode: new` with **every command set to `null`** (install, lint, typecheck, unit,
+build, etc.). The retest phase runs those commands to verify your change deterministically
+— if they're all `null`, verification has nothing to run and will likely come back
+`blocked`. Populate the ones you actually use before your first real run.
+
+---
+
+## The core loop
+
+### What are the phases?
+
+`recap` → `plan` → `approval` → `execute` → `retest` → `review` → `changelog` →
+`complete`, with a `repair` branch if verification or review fails:
+
+```
+recap → plan → [APPROVAL GATE] → execute → retest → review → changelog → complete
+                                              ↓ fail / blocked / repair-required
+                                           repair  (needs a NEW plan + approval)
+```
+
+The allowed phases and statuses are defined in `.agent-workflow/run-state.schema.json`.
+
+### What's the normal command sequence?
+
+1. `/workflow-plan <describe your task>` — runs recap + plan and stops at the approval
+   gate. **No source code is touched.**
+2. Read `.agent-workflow/runs/<run-id>/plan.md` — this is what you're approving.
+3. `/workflow-execute <run-id>` — only after you approve. This runs execute → retest →
+   review → changelog automatically.
+
+Anytime: `/workflow-status <run-id>` (read-only summary) and
+`/workflow-resume <run-id>` (do only the safe next action).
+
+### What is a "run"?
+
+A run is **one bounded iteration**: one standalone feature, or at most two tightly
+coupled changes (`.claude/agents/workflow-plan.md`). Each run gets its own directory,
+`.agent-workflow/runs/<run-id>/`, holding `task.md`, `recap.md`, `plan.md`,
+`execution.md`, `retest.json`, `review.md`, the changelog, `state.json`, and a
+`tool-events.jsonl` audit trail (`.agent-workflow/instructions.md`).
+
+### How big can one run be?
+
+Deliberately small. The plan agent rejects scope it can't test in a single iteration,
+and `config.yml` caps it with `max_features_per_iteration: 2`. If your idea is bigger
+than that, it becomes several sequential runs (see "How does it handle work that would
+span dozens of sprints?").
+
+---
+
+## The approval gate
+
+### Why can't the AI just start coding?
+
+Because rule #1 is: *a plan must be reviewed and explicitly approved by a human before
+implementation* (`.agent-workflow/instructions.md`). The `/workflow-plan` command
+produces the plan and then **stops** — it will not invoke execute or infer approval.
+
+### Why isn't "looks good" in chat enough?
+
+Approval must unambiguously name the specific run. `/workflow-execute` requires the run
+to be in `phase: "approval"` / `status: "awaiting-human-approval"` and asks you to
+explicitly confirm; "a prior chat message is not approval unless it unambiguously names
+this run" (`.claude/commands/workflow-execute.md`). This prevents a casual comment from
+being treated as a go-ahead.
+
+### What exactly am I approving?
+
+The **Files table** in `plan.md`. Every path listed there (with a `Create`, `Modify`, or
+`Delete` action) is extracted into `approved_files` in `state.json`, and during execute
+the guard hook **blocks any write to a path that isn't on that list**
+(`.claude/hooks/workflow-guard.sh`). So approving the plan is literally approving the
+exact set of files the AI may edit.
+
+---
+
+## Verification & safety
+
+### What's the difference between retest and review?
+
+- **Retest** independently *runs* the checks (format/lint/typecheck/unit/build/e2e, and a
+  real browser when required) and returns a machine verdict: `pass`, `fail`, or `blocked`.
+- **Review** independently *reads* the plan, diff, and evidence and judges for
+  regressions, security/authorization errors, data-loss risk, untested acceptance
+  criteria, and scope creep, returning `pass` or `repair-required`.
+
+Both are **read-only** and independent from execute — neither is allowed to repair the
+implementation (`.agent-workflow/instructions.md`, rule #3).
+
+### What happens when tests fail?
+
+The run moves to the `repair` phase, the failures are saved to `repair.md`, and it
+**stops** — no changelog, no "complete." You cannot patch in place. Repair changes scope,
+so it requires a brand-new plan and a fresh approval via `/workflow-plan` again
+(`.claude/commands/workflow-execute.md`; instructions rule #4). `/workflow-resume` will
+guide you to create that repair plan.
+
+### What is "blocked" and how is it different from "fail"?
+
+- **`fail`** = a real regression or a failed requirement was observed.
+- **`blocked`** = required verification *could not run* (e.g. no configured test command,
+  or the app couldn't be started with a known-safe dev command).
+
+Crucially, **`blocked` never counts as a pass** (`.claude/agents/workflow-retest.md`;
+instructions rule #4). This is the most common outcome when `project-profile.json`
+commands are still `null`.
+
+### When does a real browser (Playwright) check run?
+
+When the approved change matches any trigger in `config.yml` → `browser_required_when`:
+a **UI change**, an **API/route change**, an **auth/authorization change**, or **three or
+more source files changed**. Retest then drives Playwright against the configured
+`baseUrl`, running a happy path plus one edge/error path. If there's no safe configured
+dev command to start the app, the browser check is marked `blocked` rather than invented
+(`.claude/agents/workflow-retest.md`).
+
+### What can the AI never do here?
+
+The guard hook (`.claude/hooks/workflow-guard.sh`) and `settings.json` permissions
+actively **deny**, not merely discourage:
+
+- Destructive/remote shell: `git push/reset/clean/checkout/restore/commit/rebase/merge`,
+  `rm -rf`, `sudo`, and `curl … | sh` / `wget … | sh` pipes.
+- **Writes outside the approved plan** during execute.
+- **Writes at all** during the read-only phases (recap, plan, approval, retest, review) —
+  only run artifacts under `.agent-workflow/runs/` may be written.
+- Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
+- Touching `protected_paths` from `config.yml` (here: `.env*`, `secrets/**`,
+  `sample-project/**`).
+
+It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
+amend, push, deploy, or credential changes (instructions rule #5).
+
+---
+
+## State, memory & scale
+
+### Where does run state live?
+
+In `.agent-workflow/runs/<run-id>/state.json`, validated against
+`run-state.schema.json`. It tracks `run_id`, `phase`, `status`, `task_file`,
+`approved_files`, `repository_root`, and timestamps. The active run is pointed to by
+`.agent-workflow/current-run`, which the hooks read to enforce the current phase.
+
+### When I start a fresh run, does the agent read other run directories?
+
+**No.** Runs are isolated. The recap and plan phases read only the *current* run's
+artifacts plus `instructions.md`, `config.yml`, `requirements/`, relevant `architecture/`
+docs, and **at most the latest 3 changelogs** (`recent_changelogs: 3`, which live in
+`.agent-workflow/changelog/`, not in `runs/`). Sibling `runs/<other-id>/` directories are
+never swept, so accumulating many of them won't confuse or slow a new run — they're
+simply ignored (`.claude/agents/workflow-recap.md`).
+
+### Does this workflow create a `sprints` directory?
+
+**No.** There is no "sprint" concept anywhere in the workflow. The only directories it
+creates under `.agent-workflow/` are `runs/<run-id>/`, `changelog/`, and the init
+scaffolding (`requirements/`, `architecture/`, `tests/`). The unit of work is a **run**,
+not a sprint.
+
+### How does it handle work that would span dozens of "sprints"?
+
+You **chain many small runs**. The workflow will *not* auto-decompose an epic, track
+cross-run dependencies, or give you a burndown — that sequencing is your job. Continuity
+flows through exactly three channels:
+
+1. **`requirements/requirements.md`** — the durable backlog / roadmap. Give each item a
+   `REQ-###` id; the plan phase does "Requirement Traceability" back to these ids.
+2. **Changelogs** — each completed run writes one, including a "What Should Be Done Next"
+   section. Recap reads the latest 3, so this is the short-term handoff between runs.
+3. **The `## Deferred Work` section** of each plan — where cut scope is parked.
+
+Practical tip: keep `requirements.md` and `architecture/` current — they are the *only*
+long-term memory, since changelog visibility is bounded to 3. If you want each new run to
+see more history, raise `recent_changelogs` in `config.yml`.
+
+### Does the workflow analyze my codebase and generate documentation for future runs?
+
+Partly, but not as a dedicated feature — there is **no phase that scans the whole
+codebase and auto-generates architecture or overview docs**. What it actually does is
+narrower:
+
+1. **Light factual profiling at init** (`existing` mode only): `/workflow-init existing`
+   inspects manifests, lockfiles, CI, test locations, and Git state and writes
+   `project-profile.json` **from observed facts only** — it records unknown commands as
+   `null` and won't guess or run them (`.claude/commands/workflow-init.md`). That's a
+   structured facts file, not prose docs and not deep analysis.
+2. **Per-run, task-scoped recap**: recap reads only "code and tests **relevant to the
+   task**" and writes `recap.md` (`.claude/agents/workflow-recap.md`). It is scoped to the
+   current task, not a repo-wide survey, and it lives in that run's directory — the next
+   run does **not** read it.
+3. **Changelogs**: the one artifact generated *for* future runs. Successful runs write an
+   evidence-based entry to `changelog/`; the next run's recap reads the latest 3. It's a
+   change log, not a codebase description.
+
+What it deliberately does **not** do: it never auto-populates `architecture/` (that
+README asks *you* to record the observed architecture and constraining decisions), and
+`requirements/requirements.md` is a human-authored template, not generated from code. So
+the durable cross-run "documentation" — `requirements/`, `architecture/`, and the
+changelogs — is the memory channel, and **you seed the first two by hand.** A one-time
+manual pass to draft `architecture/` docs and fill in real `project-profile.json`
+commands is a good idea before starting serious work.
+
+### How do I check where a run stands, or resume an interrupted one?
+
+- `/workflow-status <run-id>` — read-only summary: phase/status, approved scope,
+  verification, review, changelog, and the next safe action.
+- `/workflow-resume <run-id>` — inspects the run and does *only* the safe next step: shows
+  the plan if awaiting approval, starts a repair plan if in `repair`, names the missing
+  prerequisite if `blocked`, or continues an interrupted read-only phase after confirming
+  no source changed.
+
+### What are the config knobs I can tune?
+
+In `.agent-workflow/config.yml`:
+
+- `context.recent_changelogs` (default `3`) — how many past changelogs a new run sees.
+- `context.max_features_per_iteration` (default `2`) — the per-run scope cap.
+- `verification.require_review` (default `true`) — whether Review must pass.
+- `verification.browser_required_when` — the four Playwright triggers.
+- `protected_paths` — globs the workflow refuses to modify.

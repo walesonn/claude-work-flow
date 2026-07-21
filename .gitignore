@@ -1,0 +1,4 @@
+# Claude workflow runtime state
+.agent-workflow/current-run
+.agent-workflow/runs/*
+!.agent-workflow/runs/README.md

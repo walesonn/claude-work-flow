@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent workflow run state",
+  "type": "object",
+  "required": [
+    "run_id",
+    "phase",
+    "status",
+    "task_file",
+    "approved_files",
+    "repository_root"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "phase": {
+      "enum": [
+        "recap",
+        "plan",
+        "approval",
+        "execute",
+        "retest",
+        "review",
+        "repair",
+        "changelog",
+        "complete"
+      ]
+    },
+    "status": {
+      "enum": [
+        "running",
+        "awaiting-human-approval",
+        "blocked",
+        "passed",
+        "failed"
+      ]
+    },
+    "task_file": {
+      "type": "string",
+      "minLength": 1
+    },
+    "approved_files": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*\\.\\.)[^\\n]+$"
+      },
+      "uniqueItems": true
+    },
+    "repository_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "approved_at": {
+      "type": "string"
+    },
+    "completed_at": {
+      "type": "string"
+    },
+    "changelog_file": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

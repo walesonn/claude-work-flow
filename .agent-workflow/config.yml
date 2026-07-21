@@ -1,0 +1,18 @@
+version: 1
+project:
+  mode: unset
+context:
+  recent_changelogs: 3
+  max_features_per_iteration: 2
+verification:
+  require_review: true
+  browser_required_when:
+    - ui_change
+    - api_or_route_change
+    - auth_or_authorization_change
+    - three_or_more_source_files_changed
+protected_paths:
+  - .env
+  - .env.*
+  - secrets/**
+  - sample-project/**
