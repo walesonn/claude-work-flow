@@ -174,6 +174,30 @@ actively **deny**, not merely discourage:
 It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
 amend, push, deploy, or credential changes (instructions rule #5).
 
+### Can a workflow phase use a Claude Code Skill?
+
+**No.** Every phase agent — recap, plan, execute, retest, review, changelog — lists
+`Skill` in `disallowedTools` (`.claude/agents/workflow-*.md`). This is intentional: skills
+can pull in arbitrary auto-triggered behavior, which would undercut the whole point of
+keeping each phase narrow, read-only where required, and confined to the approved scope.
+It's the same reasoning as blocking `Agent` everywhere — no phase may reach outside its
+own defined tools.
+
+### I have a skill that encodes house rules (e.g. how we write migrations). How do I actually use it in a run?
+
+You, in the normal session, can invoke it anytime outside a phase — before
+`/workflow-plan`, or between runs. To get its guidance *into* a run, ask `/workflow-plan`
+to read `.claude/skills/<name>/SKILL.md` (it has `Read`/`Glob`/`Grep`) and write the
+relevant steps directly into the plan's `## Implementation Steps`. `workflow-execute`
+then follows that plan text — it never invokes the skill mechanism itself.
+
+### Where do I put a brand-new skill, and does the workflow track it?
+
+Same place as any Claude Code project: `.claude/skills/<name>/SKILL.md`. The workflow has
+no special handling for skills as a category — if the task is literally "add this skill,"
+list its files under the plan's `## Files` table with `Create`/`Modify`/`Delete` like any
+other repository file.
+
 ---
 
 ## State, memory & scale

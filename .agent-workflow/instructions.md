@@ -44,3 +44,12 @@ Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `
 ## Approval
 
 Only an explicit user approval for a named run permits a transition from `approval` to `execute`. A repair changes scope and therefore requires a new plan and approval.
+
+## Skills
+
+Every phase agent (`workflow-recap`, `workflow-plan`, `workflow-execute`, `workflow-retest`, `workflow-review`, `workflow-changelog`) lists `Skill` in `disallowedTools`. This is deliberate, not an oversight: phases must stay narrow and auditable, so no phase agent may invoke a skill, and none may spawn sub-agents that could reach one either.
+
+- Skills still live at the normal Claude Code location, `.claude/skills/<name>/SKILL.md`, and are auto-discovered in ordinary (non-phase) sessions — e.g. before running `/workflow-plan` or between runs.
+- To make a skill's guidance inform a plan, `workflow-plan` may `Read` `.claude/skills/<name>/SKILL.md` (it has `Read`/`Glob`/`Grep`) and fold the relevant steps directly into the plan's `## Implementation Steps` as plain text. This is reading reference material, not invoking the skill mechanism.
+- If the task itself is to add or edit a skill, treat its files as ordinary repository files: list every path under `.claude/skills/**` in the plan's `## Files` table with a `Create`, `Modify`, or `Delete` action, same as any other change.
+- Skills are never invoked during `execute`, `retest`, `review`, or `changelog`. If a plan's implementation steps require behavior a skill would normally automate, write that behavior out explicitly in the plan — `workflow-execute` follows the plan text, not the skill.
