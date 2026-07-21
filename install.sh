@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+#
+# install.sh — Install the Claude Code Disciplined Workflow into a repo.
+#
+# Fetches the workflow from GitHub and copies its machinery (.claude
+# agents/commands/hooks + .agent-workflow state) into a target repository,
+# SAFELY MERGING the files that commonly already exist there
+# (.claude/settings.json, CLAUDE.md, .gitignore) instead of overwriting them.
+# README.md is intentionally never copied — it documents the workflow repo and
+# plays no functional role.
+#
+# Quick install (run inside the repo you want to add the workflow to):
+#   curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/main/install.sh | bash
+#
+# Or clone and run:
+#   ./install.sh [target-repo-dir] [--force] [--dry-run] [--ref <branch|tag>]
+#
+#   target-repo-dir   Repo to install into (default: current directory).
+#   --force           Refresh user-editable .agent-workflow files too.
+#   --dry-run         Print what would happen without changing anything.
+#   --ref <ref>       Branch or tag of the workflow to install (default: repo default).
+#
+set -euo pipefail
+
+REPO_URL="https://github.com/walesonn/claude-work-flow"
+REPO_SLUG="walesonn/claude-work-flow"
+MARKER_BEGIN="<!-- BEGIN claude-work-flow (managed by install.sh) -->"
+MARKER_END="<!-- END claude-work-flow (managed by install.sh) -->"
+
+FORCE=0
+DRY_RUN=0
+REF=""
+TARGET=""
+
+# ---- args -------------------------------------------------------------------
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      grep '^#' "$0" | sed 's/^# \{0,1\}//' | sed '1d'
+      exit 0
+      ;;
+    --force)   FORCE=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --ref)     REF="${2:-}"; shift 2 ;;
+    -*)
+      echo "Unknown option: $1" >&2; exit 2 ;;
+    *)
+      if [ -z "$TARGET" ]; then TARGET="$1"; else
+        echo "Unexpected argument: $1" >&2; exit 2
+      fi
+      shift ;;
+  esac
+done
+
+# Default target is the current directory (natural for `curl ... | bash`).
+TARGET="${TARGET:-$PWD}"
+if [ ! -d "$TARGET" ]; then
+  echo "Error: target directory does not exist: $TARGET" >&2
+  exit 1
+fi
+TARGET="$(cd "$TARGET" && pwd)"
+
+# ---- helpers ----------------------------------------------------------------
+say() { printf '%s\n' "$*"; }
+
+# ---- fetch the workflow source from GitHub ---------------------------------
+# Use a local checkout if the script is being run from inside the repo;
+# otherwise download from GitHub into a temp dir.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+SOURCE_DIR=""
+TMP_DIR=""
+cleanup() { [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"; return 0; }
+trap cleanup EXIT
+
+if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/.claude/agents" ] && [ -d "$SCRIPT_DIR/.agent-workflow" ] && [ -z "$REF" ]; then
+  SOURCE_DIR="$SCRIPT_DIR"
+  say "Using local workflow checkout: $SOURCE_DIR"
+else
+  TMP_DIR="$(mktemp -d)"
+  say "Fetching workflow from $REPO_URL${REF:+ (ref: $REF)} ..."
+  if command -v git >/dev/null 2>&1; then
+    git clone --quiet --depth 1 ${REF:+--branch "$REF"} "$REPO_URL" "$TMP_DIR/src"
+    SOURCE_DIR="$TMP_DIR/src"
+  elif command -v curl >/dev/null 2>&1; then
+    # Fall back to a tarball. With no --ref, the API redirect gives the default branch.
+    if [ -n "$REF" ]; then
+      TARBALL="https://codeload.github.com/$REPO_SLUG/tar.gz/refs/heads/$REF"
+    else
+      TARBALL="https://api.github.com/repos/$REPO_SLUG/tarball"
+    fi
+    curl -fsSL "$TARBALL" | tar -xz -C "$TMP_DIR"
+    SOURCE_DIR="$(find "$TMP_DIR" -maxdepth 1 -type d -name '*claude-work-flow*' | head -n1)"
+    [ -z "$SOURCE_DIR" ] && SOURCE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+  else
+    echo "Error: need either 'git' or 'curl' to download the workflow." >&2
+    exit 1
+  fi
+fi
+
+if [ ! -d "$SOURCE_DIR/.claude/agents" ] || [ ! -d "$SOURCE_DIR/.agent-workflow" ]; then
+  echo "Error: fetched source doesn't look like the workflow repo: $SOURCE_DIR" >&2
+  exit 1
+fi
+
+if [ "$TARGET" = "$SOURCE_DIR" ]; then
+  echo "Error: target is the workflow source itself. Choose a different repo." >&2
+  exit 1
+fi
+
+say "Installing Claude Disciplined Workflow"
+say "  source: $SOURCE_DIR"
+say "  target: $TARGET"
+[ "$DRY_RUN" -eq 1 ] && say "  mode:   DRY RUN (no changes will be written)"
+say ""
+
+run() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    say "  [dry-run] $*"
+  else
+    eval "$@"
+  fi
+}
+
+# ---- 1. copy the .claude machinery (agents / commands / hooks) --------------
+# These are the tool itself and are safe to overwrite on install/update.
+say "1. Copying .claude machinery (agents, commands, hooks)..."
+run "mkdir -p '$TARGET/.claude'"
+for sub in agents commands hooks; do
+  if [ -d "$SOURCE_DIR/.claude/$sub" ]; then
+    run "mkdir -p '$TARGET/.claude/$sub'"
+    run "cp -R '$SOURCE_DIR/.claude/$sub/.' '$TARGET/.claude/$sub/'"
+    say "   .claude/$sub/ -> copied"
+  fi
+done
+# ensure hook scripts stay executable
+if [ "$DRY_RUN" -eq 0 ] && [ -d "$TARGET/.claude/hooks" ]; then
+  chmod +x "$TARGET/.claude/hooks/"*.sh 2>/dev/null || true
+fi
+
+# ---- 2. copy .agent-workflow state -----------------------------------------
+# User-editable files (config.yml, requirements, instructions) are preserved
+# unless --force is given. Machinery files are copied when absent.
+say "2. Copying .agent-workflow state..."
+if [ ! -d "$TARGET/.agent-workflow" ]; then
+  run "cp -R '$SOURCE_DIR/.agent-workflow' '$TARGET/.agent-workflow'"
+  say "   .agent-workflow/ -> created (fresh copy)"
+else
+  say "   .agent-workflow/ exists — preserving user content"
+  if [ "$DRY_RUN" -eq 0 ]; then
+    ( cd "$SOURCE_DIR/.agent-workflow" && find . -type f -print0 ) | \
+    while IFS= read -r -d '' f; do
+      dest="$TARGET/.agent-workflow/$f"
+      if [ ! -e "$dest" ]; then
+        mkdir -p "$(dirname "$dest")"
+        cp "$SOURCE_DIR/.agent-workflow/$f" "$dest"
+        say "     + added $f"
+      elif [ "$FORCE" -eq 1 ]; then
+        cp "$SOURCE_DIR/.agent-workflow/$f" "$dest"
+        say "     ~ refreshed $f (--force)"
+      fi
+    done
+  else
+    say "  [dry-run] would add missing files (and refresh all with --force)"
+  fi
+fi
+
+# ---- 3. merge .claude/settings.json ----------------------------------------
+say "3. Merging .claude/settings.json..."
+SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
+DST_SETTINGS="$TARGET/.claude/settings.json"
+if [ ! -f "$DST_SETTINGS" ]; then
+  run "cp '$SRC_SETTINGS' '$DST_SETTINGS'"
+  say "   no existing settings.json — copied ours"
+elif command -v jq >/dev/null 2>&1; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    say "  [dry-run] would deep-merge deny list + hooks via jq (backup: settings.json.bak)"
+  else
+    cp "$DST_SETTINGS" "$DST_SETTINGS.bak"
+    tmp="$(mktemp)"
+    jq -s '
+      .[0] as $t | .[1] as $s |
+      ($t * $s)
+      | .permissions.deny = (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique)
+      | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique)
+      | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique)
+    ' "$DST_SETTINGS.bak" "$SRC_SETTINGS" > "$tmp"
+    mv "$tmp" "$DST_SETTINGS"
+    say "   merged (deny + hooks unioned; backup at settings.json.bak)"
+  fi
+else
+  run "cp '$SRC_SETTINGS' '$TARGET/.claude/settings.workflow.json'"
+  say "   jq not found — wrote .claude/settings.workflow.json instead."
+  say "   >> Manually merge its permissions.deny + hooks into settings.json."
+fi
+
+# ---- 4. append workflow section to CLAUDE.md -------------------------------
+say "4. Updating CLAUDE.md..."
+DST_CLAUDE="$TARGET/CLAUDE.md"
+read -r -d '' CLAUDE_BLOCK <<EOF || true
+$MARKER_BEGIN
+## Disciplined Workflow
+
+Use \`/workflow-init existing\` once before the workflow in a repository. Use
+\`/workflow-plan <task>\` to create an approval-ready plan. Implementation begins
+only through \`/workflow-execute <run-id>\` after explicit human approval.
+
+Phase agents and hooks live in \`.claude/\`. Durable task state lives in
+\`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before participating
+in any workflow phase.
+$MARKER_END
+EOF
+if [ -f "$DST_CLAUDE" ] && grep -qF "$MARKER_BEGIN" "$DST_CLAUDE"; then
+  say "   CLAUDE.md already contains the workflow section — skipping"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  if [ -f "$DST_CLAUDE" ]; then
+    say "  [dry-run] would append workflow section to existing CLAUDE.md"
+  else
+    say "  [dry-run] would create CLAUDE.md with workflow section"
+  fi
+else
+  { [ -f "$DST_CLAUDE" ] && printf '\n'; printf '%s\n' "$CLAUDE_BLOCK"; } >> "$DST_CLAUDE"
+  say "   workflow section appended"
+fi
+
+# ---- 5. append .gitignore lines --------------------------------------------
+say "5. Updating .gitignore..."
+DST_IGNORE="$TARGET/.gitignore"
+IGNORE_LINES=(
+  "# Claude workflow runtime state"
+  ".agent-workflow/current-run"
+  ".agent-workflow/runs/*"
+  "!.agent-workflow/runs/README.md"
+)
+if [ -f "$DST_IGNORE" ] && grep -qF ".agent-workflow/current-run" "$DST_IGNORE"; then
+  say "   .gitignore already has workflow entries — skipping"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  [dry-run] would append 4 workflow lines to .gitignore"
+else
+  { [ -f "$DST_IGNORE" ] && printf '\n'; printf '%s\n' "${IGNORE_LINES[@]}"; } >> "$DST_IGNORE"
+  say "   workflow entries appended"
+fi
+
+# ---- done -------------------------------------------------------------------
+say ""
+say "Done."
+say "Next steps in the target repo:"
+say "  1. Restart Claude Code so it picks up .claude/agents and commands."
+say "  2. Run: /workflow-init existing"
+say "  3. Run: /workflow-plan \"your task\"  then review the generated plan."

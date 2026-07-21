@@ -6,6 +6,35 @@ A Claude Code-native agent workflow based on the disciplined loop:
 Recap -> Plan -> Human Approval -> Execute -> Retest -> Review -> Changelog
 ```
 
+## Install into another project
+
+Run this **inside the repo you want to add the workflow to**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/main/install.sh | bash
+```
+
+Or clone this repo and run the installer against a target directory:
+
+```bash
+./install.sh /path/to/your/repo          # target defaults to the current dir
+./install.sh /path/to/your/repo --dry-run   # preview without writing
+```
+
+The installer copies the machinery (`.claude/agents`, `.claude/commands`,
+`.claude/hooks`, `.agent-workflow/`) and **safely merges** the files your project
+likely already has:
+
+- `.claude/settings.json` — unions the `deny` list and hook entries (backup at `settings.json.bak`).
+- `CLAUDE.md` — appends a marked workflow section; your existing content is untouched.
+- `.gitignore` — appends the workflow runtime lines.
+
+`README.md` is never copied — it only documents this repo. Re-running is
+idempotent, and `settings.json` merging uses `jq` when available (otherwise it
+drops `.claude/settings.workflow.json` for you to merge by hand).
+
+After installing, restart Claude Code so it picks up the new agents and commands.
+
 ## Use
 
 ```text
