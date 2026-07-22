@@ -10,7 +10,7 @@
 # plays no functional role.
 #
 # Quick install (run inside the repo you want to add the workflow to):
-#   curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash
 #
 # Or clone and run:
 #   ./install.sh [target-repo-dir] [--force] [--dry-run] [--ref <branch|tag>]

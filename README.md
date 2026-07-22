@@ -11,7 +11,7 @@ Recap -> Plan -> Human Approval -> Execute -> Retest -> Review -> Changelog
 Run this **inside the repo you want to add the workflow to**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash
 ```
 
 Or clone this repo and run the installer against a target directory:
