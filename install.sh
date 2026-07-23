@@ -66,13 +66,23 @@ say() { printf '%s\n' "$*"; }
 # ---- fetch the workflow source from GitHub ---------------------------------
 # Use a local checkout if the script is being run from inside the repo;
 # otherwise download from GitHub into a temp dir.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+# Resolve SCRIPT_DIR only when we were invoked from a real file on disk. Under a pipe
+# (e.g. the `… | bash` one-liner) BASH_SOURCE is empty and $0 is the interpreter, which
+# would make SCRIPT_DIR resolve to $PWD and misdetect an already-installed target repo as
+# the workflow source — aborting every reinstall/update. An empty SCRIPT_DIR forces the
+# GitHub download path below.
+SELF="${BASH_SOURCE[0]:-}"
+if [ -n "$SELF" ] && [ -f "$SELF" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd || echo "")"
+else
+  SCRIPT_DIR=""
+fi
 SOURCE_DIR=""
 TMP_DIR=""
 cleanup() { [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"; return 0; }
 trap cleanup EXIT
 
-if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/.claude/agents" ] && [ -d "$SCRIPT_DIR/.agent-workflow" ] && [ -z "$REF" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/install.sh" ] && [ -d "$SCRIPT_DIR/.claude/agents" ] && [ -d "$SCRIPT_DIR/.agent-workflow" ] && [ -z "$REF" ]; then
   SOURCE_DIR="$SCRIPT_DIR"
   say "Using local workflow checkout: $SOURCE_DIR"
 else
@@ -149,6 +159,11 @@ else
   if [ "$DRY_RUN" -eq 0 ]; then
     ( cd "$SOURCE_DIR/.agent-workflow" && find . -type f -print0 ) | \
     while IFS= read -r -d '' f; do
+      # config.yml is user-editable and handled by the dedicated merge step below,
+      # so it is never overwritten here (not even with --force).
+      case "$f" in
+        ./config.yml) continue ;;
+      esac
       dest="$TARGET/.agent-workflow/$f"
       if [ ! -e "$dest" ]; then
         mkdir -p "$(dirname "$dest")"
@@ -164,8 +179,97 @@ else
   fi
 fi
 
-# ---- 3. merge .claude/settings.json ----------------------------------------
-say "3. Merging .claude/settings.json..."
+# ---- 3. merge .agent-workflow/config.yml -----------------------------------
+# config.yml is user-editable. On update we ADD any keys the shipped config has but
+# the user's is missing (e.g. new feature knobs), without ever overwriting existing
+# user values. Uses ruamel.yaml (preserves comments) if present, else PyYAML.
+say "3. Merging .agent-workflow/config.yml..."
+SRC_CONFIG="$SOURCE_DIR/.agent-workflow/config.yml"
+DST_CONFIG="$TARGET/.agent-workflow/config.yml"
+if [ ! -f "$DST_CONFIG" ]; then
+  run "cp '$SRC_CONFIG' '$DST_CONFIG'"
+  say "   no existing config.yml — copied ours"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  [dry-run] would add any missing config keys (backup: config.yml.bak)"
+else
+  MERGE_OUT="$(SRC_CONFIG="$SRC_CONFIG" DST_CONFIG="$DST_CONFIG" python3 - <<'PY'
+import os, sys, shutil
+
+src_path = os.environ["SRC_CONFIG"]
+dst_path = os.environ["DST_CONFIG"]
+
+loader = None
+try:
+    from ruamel.yaml import YAML
+    _y = YAML()
+    _y.preserve_quotes = True
+    def load(p):
+        with open(p) as fh:
+            return _y.load(fh)
+    def dump(data, p):
+        with open(p, "w") as fh:
+            _y.dump(data, fh)
+    loader = "ruamel"
+except Exception:
+    try:
+        import yaml
+        def load(p):
+            with open(p) as fh:
+                return yaml.safe_load(fh)
+        def dump(data, p):
+            with open(p, "w") as fh:
+                yaml.safe_dump(data, fh, sort_keys=False, default_flow_style=False)
+        loader = "pyyaml"
+    except Exception:
+        print("NOLIB")
+        sys.exit(0)
+
+ship = load(src_path) or {}
+user = load(dst_path) or {}
+added = []
+
+def merge(u, s, path):
+    for k in s:
+        if k not in u:
+            u[k] = s[k]
+            added.append(".".join(path + [str(k)]))
+        elif isinstance(u.get(k), dict) and isinstance(s[k], dict):
+            merge(u[k], s[k], path + [str(k)])
+
+merge(user, ship, [])
+
+if not added:
+    print("UPTODATE")
+    sys.exit(0)
+
+shutil.copyfile(dst_path, dst_path + ".bak")
+dump(user, dst_path)
+print("MERGED:" + loader)
+for a in added:
+    print("KEY:" + a)
+PY
+)" || MERGE_OUT="ERROR"
+  case "$MERGE_OUT" in
+    UPTODATE*)
+      say "   config.yml already has all keys — unchanged" ;;
+    NOLIB*)
+      cp "$SRC_CONFIG" "$TARGET/.agent-workflow/config.yml.workflow"
+      say "   no Python YAML library — wrote config.yml.workflow instead."
+      say "   >> Manually merge any new keys into config.yml." ;;
+    MERGED*)
+      loaderused="${MERGE_OUT#MERGED:}"; loaderused="${loaderused%%$'\n'*}"
+      say "   added missing keys (backup at config.yml.bak):"
+      printf '%s\n' "$MERGE_OUT" | while IFS= read -r line; do
+        case "$line" in KEY:*) say "     + ${line#KEY:}" ;; esac
+      done
+      [ "$loaderused" = "pyyaml" ] && say "   note: PyYAML rewrote the file without comments; original saved at config.yml.bak." ;;
+    *)
+      say "   could not merge config.yml automatically; left unchanged." ;;
+  esac
+fi
+
+# ---- 4. merge .claude/settings.json ----------------------------------------
+say "4. Merging .claude/settings.json..."
 SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
 DST_SETTINGS="$TARGET/.claude/settings.json"
 if [ ! -f "$DST_SETTINGS" ]; then
@@ -193,8 +297,8 @@ else
   say "   >> Manually merge its permissions.deny + hooks into settings.json."
 fi
 
-# ---- 4. append workflow section to CLAUDE.md -------------------------------
-say "4. Updating CLAUDE.md..."
+# ---- 5. append workflow section to CLAUDE.md -------------------------------
+say "5. Updating CLAUDE.md..."
 DST_CLAUDE="$TARGET/CLAUDE.md"
 read -r -d '' CLAUDE_BLOCK <<EOF || true
 $MARKER_BEGIN
@@ -222,8 +326,8 @@ else
   say "   workflow section appended"
 fi
 
-# ---- 5. append .gitignore lines --------------------------------------------
-say "5. Updating .gitignore..."
+# ---- 6. append .gitignore lines --------------------------------------------
+say "6. Updating .gitignore..."
 DST_IGNORE="$TARGET/.gitignore"
 IGNORE_LINES=(
   "# Claude workflow runtime state"
