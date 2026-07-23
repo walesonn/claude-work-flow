@@ -20,6 +20,8 @@ Read `.agent-workflow/instructions.md`, the approved plan, execution report, run
 
 Use browser verification when the approved change affects UI, browser behavior, API/route behavior, authentication/authorization, or three or more source files. Use Playwright MCP against the configured base URL. Execute a happy path and one relevant edge/error path. If the app cannot be started using an already configured safe dev command, mark the browser check blocked; do not invent a startup command.
 
+When the browser check requires authentication (`config.yml` → `verification.smoke_auth.required` is `true`), log in at `smoke_auth.login_url` — or the base URL when it is `null` — using the test-only credentials the coordinator provided for this run. Enter them **only** through Playwright MCP (`browser_type` / `browser_fill_form`). Never obtain or reveal credentials through Bash (`printenv`, `echo`, reading `.env`), and never include credential values in the JSON `evidence` or any other field. If the credentials were not provided, return `blocked` and name exactly which env vars (`smoke_auth.username_env` / `smoke_auth.password_env`) must be set — never invent, guess, or reuse credentials.
+
 Return JSON only, matching this shape:
 
 {

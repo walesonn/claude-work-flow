@@ -40,11 +40,12 @@ or user files without approval (`.claude/commands/workflow-init.md`).
 
 ### What's the very first thing I should do after init?
 
-Fill in the real commands in `.agent-workflow/project-profile.json`. Right now this repo
-is in `mode: new` with **every command set to `null`** (install, lint, typecheck, unit,
-build, etc.). The retest phase runs those commands to verify your change deterministically
-— if they're all `null`, verification has nothing to run and will likely come back
-`blocked`. Populate the ones you actually use before your first real run.
+Check `.agent-workflow/project-profile.json` and fill in the real commands. After
+`/workflow-init`, any command it couldn't determine (install, lint, typecheck, unit,
+build, etc.) is recorded as `null` rather than guessed. The retest phase runs those
+commands to verify your change deterministically — if a command is still `null`,
+verification has nothing to run and will likely come back `blocked`. Populate the ones
+you actually use before your first real run.
 
 ---
 
@@ -157,6 +158,30 @@ more source files changed**. Retest then drives Playwright against the configure
 dev command to start the app, the browser check is marked `blocked` rather than invented
 (`.claude/agents/workflow-retest.md`).
 
+### How does the smoke test log into my app?
+
+If your app is behind a login, set `config.yml` → `verification.smoke_auth.required: true`
+and (optionally) `login_url`. You declare only the **names** of the environment variables
+that hold the test login — `username_env` / `password_env`, defaulting to
+`WORKFLOW_TEST_USERNAME` / `WORKFLOW_TEST_PASSWORD` — never the secret values themselves.
+
+The flow is:
+
+- **Plan** — when the change triggers a browser check, `workflow-plan` states in
+  `## Verification` that the smoke test needs login and names the required env vars, so you
+  see it before you approve.
+- **Execute** — before retest runs, `/workflow-execute` checks whether those env vars are
+  set. If they are missing it **asks you** for a test account (the same interactive gate as
+  the approval step) and passes the credentials to retest for that run only.
+- **Retest** — logs in via Playwright using those credentials.
+
+Nothing is stored: credentials are never written to `state.json`, the plan, the execution
+report, `retest.json`, or the repo, and never passed on a Bash command line. Because the
+audit hook (`tool-events.jsonl`) records `Bash`/`Edit`/`Write` input but not Playwright,
+a password typed into the login form does not land in the audit log — provided retest
+never echoes it through Bash. Use **test-only, non-production** accounts. If credentials
+are unavailable the browser check is `blocked` (never a pass), naming the env vars to set.
+
 ### What can the AI never do here?
 
 The guard hook (`.claude/hooks/workflow-guard.sh`) and `settings.json` permissions
@@ -168,8 +193,8 @@ actively **deny**, not merely discourage:
 - **Writes at all** during the read-only phases (recap, plan, approval, retest, review) —
   only run artifacts under `.agent-workflow/runs/` may be written.
 - Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
-- Touching `protected_paths` from `config.yml` (here: `.env*`, `secrets/**`,
-  `sample-project/**`).
+- Touching `protected_paths` from `config.yml` — a configurable list of globs, shipping
+  with `.env*` and `secrets/**` protected by default.
 
 It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
 amend, push, deploy, or credential changes (instructions rule #5).

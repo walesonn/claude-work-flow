@@ -44,5 +44,6 @@ Return exactly the following Markdown template. The orchestrator will persist th
 Rules:
 - List every intended file path. Use `Create`, `Modify`, or `Delete` as the action.
 - State whether each test already exists or must be added.
+- When this iteration will trigger a browser check (`config.yml` → `verification.browser_required_when`) and `verification.smoke_auth.required` is `true`, state under `## Verification` that the smoke test requires login and name the required env vars (`smoke_auth.username_env` / `smoke_auth.password_env`), noting that `/workflow-execute` will prompt for them if they are unset.
 - Do not include broad cleanup, drive-by refactors, commits, pushes, deployments, or destructive operations.
 - If information is missing, put a specific question under Risks And Decisions and stop planning that part.

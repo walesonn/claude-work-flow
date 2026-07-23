@@ -11,12 +11,13 @@ Resume workflow run `$ARGUMENTS`.
 3. On approval, set `phase: "execute"`, `status: "running"`, and `approved_at` in state. Snapshot Git status and diff into the run directory.
 4. Invoke `workflow-execute` with the approved plan. Save its response as `execution.md`.
 5. Record actual changed files independently from Git diff and set phase to `retest`.
-6. Invoke `workflow-retest`. Save exactly its JSON output as `retest.json`.
-7. If Retest verdict is `fail`, set phase to `repair`, save the failures in `repair.md`, and stop. Do not write a changelog or claim completion. The user must request a new approval-ready repair plan.
-8. If Retest verdict is `blocked`, set `status: "blocked"` and stop. Do not write a changelog or claim completion.
-9. If Retest passes, set phase to `review`, invoke `workflow-review`, and save its response as `review.md`.
-10. If Review says `repair-required`, set phase to `repair`, save the findings in `repair.md`, and stop.
-11. If Review passes, set phase to `changelog`, compute and store `changelog_file`, then invoke `workflow-changelog`.
-12. Confirm the changelog exists. Set `phase: "complete"`, `status: "passed"`, and `completed_at`.
+6. If the approved change matches `config.yml` → `verification.browser_required_when` **and** `verification.smoke_auth.required` is `true`, ensure test-login credentials are available before retest. Check whether the configured `username_env` and `password_env` are set in the environment; if both are present, proceed without printing them. If either is missing, ask the human which test account to use and to provide the values (or set the env vars) — the same interactive gate style as step 2. Pass credentials to the `workflow-retest` invocation as ephemeral input for this run only. Never write them to `state.json`, `plan.md`, `execution.md`, `retest.json`, or any repo/run file, and never pass them on a Bash command line (the audit hook logs Bash input verbatim). If the human declines to provide them, proceed and expect a `blocked` verdict. These must be test-only, non-production credentials.
+7. Invoke `workflow-retest`. Save exactly its JSON output as `retest.json`.
+8. If Retest verdict is `fail`, set phase to `repair`, save the failures in `repair.md`, and stop. Do not write a changelog or claim completion. The user must request a new approval-ready repair plan.
+9. If Retest verdict is `blocked`, set `status: "blocked"` and stop. Do not write a changelog or claim completion.
+10. If Retest passes, set phase to `review`, invoke `workflow-review`, and save its response as `review.md`.
+11. If Review says `repair-required`, set phase to `repair`, save the findings in `repair.md`, and stop.
+12. If Review passes, set phase to `changelog`, compute and store `changelog_file`, then invoke `workflow-changelog`.
+13. Confirm the changelog exists. Set `phase: "complete"`, `status: "passed"`, and `completed_at`.
 
 Never skip Retest, Review, or Changelog. Never commit, push, deploy, publish, or modify files outside the approved plan without a new plan and approval.
