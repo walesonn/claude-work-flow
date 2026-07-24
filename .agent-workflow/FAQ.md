@@ -201,20 +201,127 @@ amend, push, deploy, or credential changes (instructions rule #5).
 
 ### Can a workflow phase use a Claude Code Skill?
 
-**No.** Every phase agent — recap, plan, execute, retest, review, changelog — lists
-`Skill` in `disallowedTools` (`.claude/agents/workflow-*.md`). This is intentional: skills
-can pull in arbitrary auto-triggered behavior, which would undercut the whole point of
-keeping each phase narrow, read-only where required, and confined to the approved scope.
-It's the same reasoning as blocking `Agent` everywhere — no phase may reach outside its
-own defined tools.
+**Any phase can, if you opt it in — but the default and recommendation is `execute` only.**
+Each phase has its own allowlist under the `skills` map in `.agent-workflow/config.yml`
+(`skills.recap`, `skills.plan`, `skills.execute`, `skills.retest`, `skills.review`,
+`skills.changelog`). Every list ships empty, so out of the box no phase invokes any skill —
+identical to the original behavior. A phase may invoke only the skills named under its own
+key. `Agent` stays blocked in every phase regardless.
+
+**Why we recommend enabling skills for `execute` only** (and leaving the other lists empty):
+`execute` is the one phase whose job is to *change code*, so a skill there just helps it
+carry out the plan you already approved — and it still can't exceed that plan, because every
+write passes the guard's `approved_files` check. The other phases are valuable precisely
+because they are narrow: `recap`, `plan`, `retest`, and `review` are read-only fact-finders
+and *independent* verifiers, and `changelog` writes a single file. A skill that auto-triggers
+inside one of them can pull in extra behavior that blurs that boundary — most importantly, a
+verifier (`retest`/`review`) that starts "helping" fix things is no longer an independent
+check, which defeats the purpose of having a separate verification phase. Enabling those
+phases is fully supported so you can decide for yourself; we just don't recommend it.
+
+So you have three postures, all valid:
+- **None** (ship default): every list empty — no phase uses skills.
+- **Execute only** (recommended): populate `skills.execute`, leave the rest empty.
+- **Everywhere / any subset**: populate whichever phase keys you want.
+
+Note the gating is **soft**: it relies on each phase agent obeying its own list, not on the
+guard hook. The guard's matcher covers only `Bash`/`Edit`/`Write`/`NotebookEdit`, so it never
+intercepts `Skill` calls — though anything a skill *does* (writes, commands) still passes
+through the guard's approved-file and destructive-command checks, so a skill can never let a
+read-only phase write or let execute touch an unapproved file. See `instructions.md` §Skills.
+If you want hard enforcement of the allowlist itself, add `Skill` to the guard matcher in
+`settings.json` and have `workflow-guard.sh` check the requested skill against `skills.<phase>`.
+
+### How do I set up which skills a phase is allowed to use?
+
+Skills are opt-in per project through the `skills` map in `.agent-workflow/config.yml`.
+Each phase has its own list, all shipping empty (so no phase uses skills by default). To
+allow a skill for a phase, list it by name under that phase — a skill's name is its
+directory under `.claude/skills/<name>/SKILL.md`.
+
+**1. Confirm the skill exists in the project.** Its folder must be present:
+
+```
+.claude/skills/
+├── simplify/
+│   └── SKILL.md
+└── dataviz/
+    └── SKILL.md
+```
+
+**2. Add the skill name(s) under the phase(s) you want.** Edit `.agent-workflow/config.yml`.
+
+The **recommended** setup — skills for `execute` only, everything else empty:
+
+```yaml
+skills:
+  recap: []
+  plan: []
+  execute:                        # only execute may use skills
+    - simplify
+    - dataviz
+  retest: []
+  review: []
+  changelog: []
+```
+
+(The inline form `execute: [simplify, dataviz]` is equivalent.) Use the exact directory
+name — `simplify`, not `/simplify` or `simplify/SKILL.md`.
+
+If you deliberately want a skill in another phase — say a house-style skill during planning
+— add it under that phase's key instead (see the caution below first):
+
+```yaml
+skills:
+  plan:
+    - house-style
+  execute:
+    - simplify
+```
+
+**3. That's it.** Each phase run reads its own list and may invoke only the skills named
+there; any other skill is off-limits. To turn a phase's skills back off, empty its list
+(`execute: []`).
+
+**Which phases should you enable?** Three valid postures:
+
+| Posture | Config | When |
+|---|---|---|
+| None (default) | every list empty | you don't use skills, or want maximum determinism |
+| **Execute only (recommended)** | populate `skills.execute` only | you want skills to help *implement* the approved plan |
+| Everywhere / any subset | populate any phase keys | you have a specific reason to run skills in other phases |
+
+We recommend **execute only**. Execute is the sole phase meant to change code, so a skill
+there just helps it carry out the plan you already approved, and it still cannot exceed that
+plan (writes go through the guard's `approved_files` check). The read-only and reporting
+phases (`recap`, `plan`, `retest`, `review`, `changelog`) earn their trust by being narrow;
+letting a skill auto-trigger inside a verifier like `retest` or `review` turns an independent
+check into one that "helps," which is exactly what the separate verification phase exists to
+prevent. Enabling them is supported — it's your call — we just don't recommend it. See
+`instructions.md` §Skills for the full rationale.
+
+Notes:
+- Gating is **soft** (each agent obeys its own list; it is not hook-enforced). Don't rely on
+  it as a security boundary — see the previous question for the hard-enforcement path. A
+  skill still can't make a read-only phase write or make execute touch an unapproved file,
+  because the guard governs the writes/commands a skill produces.
+- `config.yml` is user-editable and preserved across `install.sh` updates, so your selection
+  is not overwritten when you update the workflow. On update, any phase keys missing from
+  your file are added (empty) by the config merge.
 
 ### I have a skill that encodes house rules (e.g. how we write migrations). How do I actually use it in a run?
 
 You, in the normal session, can invoke it anytime outside a phase — before
-`/workflow-plan`, or between runs. To get its guidance *into* a run, ask `/workflow-plan`
-to read `.claude/skills/<name>/SKILL.md` (it has `Read`/`Glob`/`Grep`) and write the
-relevant steps directly into the plan's `## Implementation Steps`. `workflow-execute`
-then follows that plan text — it never invokes the skill mechanism itself.
+`/workflow-plan`, or between runs. There are two ways to get its guidance *into* a run:
+
+- **As reference material (no config needed, works today).** Ask `/workflow-plan` to read
+  `.claude/skills/<name>/SKILL.md` (it has `Read`/`Glob`/`Grep`) and write the relevant
+  steps directly into the plan's `## Implementation Steps`. `workflow-execute` then follows
+  that plan text. This keeps the skill's *content* in the run without any phase invoking the
+  skill mechanism, and it's the lightest-touch option.
+- **By letting execute invoke the skill directly.** Add the skill to `skills.execute` in
+  `config.yml` (see "How do I set up which skills a phase is allowed to use?"). Use this when
+  the skill does real work during implementation, not just supplies guidance.
 
 ### Where do I put a brand-new skill, and does the workflow track it?
 

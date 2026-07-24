@@ -2,3 +2,4 @@
 .agent-workflow/current-run
 .agent-workflow/runs/*
 !.agent-workflow/runs/README.md
+.agent-workflow/project-profile.json

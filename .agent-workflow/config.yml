@@ -21,6 +21,27 @@ verification:
     username_env: WORKFLOW_TEST_USERNAME   # env var NAME holding the test username
     password_env: WORKFLOW_TEST_PASSWORD   # env var NAME holding the test password
     notes: null                   # optional hints for the login form (selectors/steps)
+# Per-phase allowlist of Claude Code skills each phase may invoke.
+# A skill name is its directory under .claude/skills/<name>/SKILL.md.
+# Empty list = that phase may invoke NO skills (this is the default and preserves the
+# original behavior). Enforcement is soft: each phase agent obeys its own list; it is
+# not enforced by the guard hook.
+#
+# RECOMMENDATION: keep skills enabled for `execute` ONLY (leave every other list empty).
+# Execute is the single phase whose job is to change code, so a skill there just helps it
+# implement the already-approved plan. The other phases are deliberately narrow — recap,
+# plan, retest, and review are read-only fact-finders/verifiers, and changelog only writes
+# one file — and their trustworthiness comes from doing exactly one thing with a known set
+# of tools. Letting a skill auto-trigger inside them can pull in extra behavior that blurs
+# that boundary (e.g. a verifier that "helps" is no longer an independent check). You are
+# free to enable any phase below; this is just the configuration we recommend.
+skills:
+  recap: []
+  plan: []
+  execute: []                     # e.g. [simplify, dataviz]  <- recommended place for skills
+  retest: []
+  review: []
+  changelog: []
 protected_paths:
   - .env
   - .env.*
