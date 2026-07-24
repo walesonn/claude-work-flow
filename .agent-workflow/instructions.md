@@ -13,6 +13,7 @@ This directory is durable workflow memory. It is not a replacement for the repos
 7. New user flows, API behavior, authorization behavior, migrations, and bug fixes require explicit verification evidence.
 8. Keep changelog context bounded to the configured recent entries plus task-relevant records.
 9. Test-login credentials for the retest smoke test are ephemeral and test-account only. They are provided at execute time, used solely to log into the app for verification, and never persisted to run artifacts, state, plans, or the repository, nor echoed through logged tools (Bash/Edit/Write). This is distinct from — and does not weaken — rule 5's prohibition on modifying application credentials.
+10. In a monorepo parent run, a downstream child never executes until every child it depends on has passed; a child failure halts the whole run and requires a new scoped parent plan and a new approval.
 
 ## Run State
 
@@ -45,6 +46,26 @@ Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `
 ## Approval
 
 Only an explicit user approval for a named run permits a transition from `approval` to `execute`. A repair changes scope and therefore requires a new plan and approval.
+
+## Monorepo Parent Orchestration
+
+A monorepo root may orchestrate several child projects, each of which is a full workflow install in its own subdirectory. The parent commands are `/workflow-mono-init`, `/workflow-mono-plan`, `/workflow-mono-execute`, `/workflow-mono-status`, and `/workflow-mono-resume`.
+
+Parent pipeline:
+
+```
+mono-recap → (per-child recap → plan)* → mono-plan → [ONE APPROVAL GATE]
+  → for each child in dependency order: execute → retest → review → changelog
+  → mono-changelog → complete
+```
+
+- **Registry.** `.agent-workflow/mono.yml` lists children (`name`, `path`, `depends_on`). The touched subset is topologically sorted into the parent state `order`; cycles are rejected.
+- **Parent run state.** The parent run lives at `.agent-workflow/runs/<parent-id>/state.json`, is marked `mono: true`, and is validated against `mono-run-state.schema.json`. It carries `order`, `active_child`, and a `children` ledger. `.agent-workflow/current-run` points at the parent run.
+- **Single-active-child invariant.** The parent executes children strictly one at a time. `active_child` is a single scalar; while it is set, the guard resolves the active child's own `state.json` and enforces that child's real phase and its child-relative `approved_files`, scoped to the child directory. While `active_child` is null (recap/plan/approval), writes are limited to run artifacts. Because the orchestrator advances the child state's `phase` as it drives each sub-phase, a child's retest and review remain hook-enforced read-only — independent verification still holds.
+- **Aggregated approval.** The human approves the parent plan once. Each child's approved scope is stored in that child's own state and is what the guard checks when the child is active; the parent's own `approved_files` stays empty.
+- **Per-project verification.** Each child's retest and review use that child's own `project-profile.json` commands, `config.yml` browser triggers, and smoke-auth env vars.
+- **Enforcement note.** Claude Code loads hooks from the monorepo-root project only; a child's own `.claude` hooks are inert during a parent session. All enforcement therefore comes from the root guard via the active-child indirection above, so each reused phase agent's `disallowedTools` is the primary per-phase guard for children.
+- **No cross-project atomicity.** Commits, pushes, and resets stay banned. A partial run (an upstream child passed, a downstream child failed) leaves uncommitted changes across subdirectories; the parent reports per-child status and the human owns version control. There is deliberately no rollback.
 
 ## Skills
 

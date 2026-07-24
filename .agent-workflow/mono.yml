@@ -1,0 +1,16 @@
+# Monorepo parent registry. Populated by /workflow-mono-init.
+#
+# Each child must have its OWN workflow install (run /workflow-init inside the
+# child directory first). This file only tells the parent orchestrator which
+# children exist and how they depend on one another.
+#
+#   name:       unique child identifier used in commands and run state.
+#   path:       child directory relative to this monorepo root.
+#               No leading slash, no "..".
+#   depends_on: names of children that must reach `passed` before this child
+#               executes. Used to compute the dependency order. Cycles are rejected.
+version: 1
+monorepo:
+  children: []
+    # - { name: gef_api, path: gef_api, depends_on: [] }
+    # - { name: gef_ui,  path: gef_ui,  depends_on: [gef_api] }

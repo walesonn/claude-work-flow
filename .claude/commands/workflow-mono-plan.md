@@ -1,0 +1,25 @@
+---
+description: Run the parent recap and plan phases across children, persist one approval-ready monorepo plan, and stop before implementation.
+argument-hint: "task description"
+disable-model-invocation: true
+---
+
+Create a monorepo orchestration run for this task: `$ARGUMENTS`.
+
+1. Require `.agent-workflow/mono.yml` with at least one child; instruct the user to run `/workflow-mono-init` if it is absent or empty.
+2. Create a UTC parent run ID using `YYYYMMDDTHHMMSSZ-mono-<short-random-suffix>` and create `.agent-workflow/runs/<parent-run-id>/`.
+3. Snapshot the current Git state of the monorepo root, or record `not-a-git-repository` without failing. Write `task.md` containing the exact user task.
+4. Write schema-valid parent `state.json` using `.agent-workflow/mono-run-state.schema.json`: `mono: true`, `phase: "recap"`, `status: "running"`, empty `approved_files`, `repository_root: "."`, `active_child: null`, `order: []`, and an empty `children` ledger. Write the parent run ID to `.agent-workflow/current-run`.
+5. Invoke `workflow-mono-recap`; save its unmodified response to `recap.md`.
+6. From the recap, determine the touched children (only those the task actually changes) and topologically sort them using `mono.yml` `depends_on` edges. Reject cycles. Record the linearized names in the parent state `order`.
+7. Set parent `phase: "plan"`. For each touched child, in dependency order:
+   a. Create a child run ID and `<child-path>/.agent-workflow/runs/<child-run-id>/`.
+   b. Write the child `task.md`: the child-scoped slice of the task plus the cross-project map from the recap as context.
+   c. Invoke `workflow-recap`, then `workflow-plan`, EACH prefixed with: "Operate on the child project rooted at `<child-path>/`. Resolve every `.agent-workflow/...`, `project-profile.json`, requirements, architecture, and source path relative to `<child-path>/`." Save the responses to the child run's `recap.md` and `plan.md`.
+   d. Write the child `state.json` (validated against `.agent-workflow/run-state.schema.json`): `phase: "plan"`, `status: "running"`, `repository_root: "<child-path>"`, and `approved_files` extracted from that child plan's Files table **relative to the child root** (no child-path prefix, no leading slash, no `..`).
+   e. Add the child to the parent `children` ledger: `{name, path, depends_on, child_run_id, state_file: "<child-path>/.agent-workflow/runs/<child-run-id>/state.json", phase: "plan", status: "planning"}`.
+8. Invoke `workflow-mono-plan` with the cross-project map and every child plan; save its unmodified response to the parent `plan.md`.
+9. Set parent `phase: "approval"` and `status: "awaiting-human-approval"`. Leave the parent `approved_files` empty (each child's approved scope lives in that child's state and is enforced when the child is active).
+10. Show the complete parent plan: cross-project integration, dependency order, and each child's Files table and acceptance criteria. Stop. Do not invoke `workflow-mono-execute`, edit source files, or infer approval.
+
+Tell the user to inspect `.agent-workflow/runs/<parent-run-id>/plan.md`, then invoke `/workflow-mono-execute <parent-run-id>` only if they approve the whole plan.

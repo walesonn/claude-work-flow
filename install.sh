@@ -160,9 +160,11 @@ else
     ( cd "$SOURCE_DIR/.agent-workflow" && find . -type f -print0 ) | \
     while IFS= read -r -d '' f; do
       # config.yml is user-editable and handled by the dedicated merge step below,
-      # so it is never overwritten here (not even with --force).
+      # so it is never overwritten here (not even with --force). mono.yml is the
+      # user-editable monorepo registry, handled by the copy-if-absent step below.
       case "$f" in
         ./config.yml) continue ;;
+        ./mono.yml) continue ;;
       esac
       dest="$TARGET/.agent-workflow/$f"
       if [ ! -e "$dest" ]; then
@@ -268,6 +270,16 @@ PY
   esac
 fi
 
+# ---- 3b. mono.yml: copy when absent, never overwrite -----------------------
+# The monorepo parent registry is user-editable; ship the empty template only
+# when the target has none, and never clobber a populated one (even --force).
+SRC_MONO="$SOURCE_DIR/.agent-workflow/mono.yml"
+DST_MONO="$TARGET/.agent-workflow/mono.yml"
+if [ -f "$SRC_MONO" ] && [ ! -f "$DST_MONO" ]; then
+  run "cp '$SRC_MONO' '$DST_MONO'"
+  say "3b. mono.yml -> added (monorepo parent registry template)"
+fi
+
 # ---- 4. merge .claude/settings.json ----------------------------------------
 say "4. Merging .claude/settings.json..."
 SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
@@ -351,3 +363,6 @@ say "Next steps in the target repo:"
 say "  1. Restart Claude Code so it picks up .claude/agents and commands."
 say "  2. Run: /workflow-init existing"
 say "  3. Run: /workflow-plan \"your task\"  then review the generated plan."
+say ""
+say "Monorepo: install once inside each sub-project, then once at the monorepo"
+say "root and run /workflow-mono-init to orchestrate them from a parent workflow."
