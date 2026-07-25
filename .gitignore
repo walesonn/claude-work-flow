@@ -3,3 +3,7 @@
 .agent-workflow/runs/*
 !.agent-workflow/runs/README.md
 .agent-workflow/project-profile.json
+
+# Hook bytecode (the hooks set sys.dont_write_bytecode, this is a backstop)
+__pycache__/
+*.pyc

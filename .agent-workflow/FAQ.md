@@ -113,7 +113,7 @@ being treated as a go-ahead.
 The **Files table** in `plan.md`. Every path listed there (with a `Create`, `Modify`, or
 `Delete` action) is extracted into `approved_files` in `state.json`, and during execute
 the guard hook **blocks any write to a path that isn't on that list**
-(`.claude/hooks/workflow-guard.sh`). So approving the plan is literally approving the
+(`.claude/hooks/workflow-guard.py`). So approving the plan is literally approving the
 exact set of files the AI may edit.
 
 ---
@@ -184,18 +184,27 @@ are unavailable the browser check is `blocked` (never a pass), naming the env va
 
 ### What can the AI never do here?
 
-The guard hook (`.claude/hooks/workflow-guard.sh`) and `settings.json` permissions
+The guard hook (`.claude/hooks/workflow-guard.py`) and `settings.json` permissions
 actively **deny**, not merely discourage:
 
 - Destructive/remote shell: `git push/reset/clean/checkout/restore/commit/rebase/merge`,
   `rm -rf`, `sudo`, and `curl … | sh` / `wget … | sh` pipes.
 - **Writes outside the approved plan** during execute.
-- **Writes at all** during the read-only phases (recap, plan, approval, retest, review) —
-  only run artifacts under `.agent-workflow/runs/` may be written.
+- **Writes at all** during any phase that is not execute or changelog — recap, plan,
+  approval, retest, review, and `repair` — as well as any phase the guard does not
+  recognize. Only run artifacts under `.agent-workflow/runs/` may be written.
 - Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
 - Editing paths matched by `protected_paths` from `config.yml` — a configurable list of
   globs enforced by the guard for Claude file-edit tools, shipping with `.env*` and
   `secrets/**` protected by default.
+
+The guard **fails closed**. If it cannot determine the approved scope — `state.json`
+missing or malformed, `current-run` holding an unusable run id, a `repository_root` that
+resolves outside the project, a monorepo child whose state cannot be read, or python3
+absent entirely — it restricts writes to run artifacts rather than allowing them. The one
+deliberately permissive case is a repository with no active run (or a run whose phase is
+`complete`), so ordinary work between runs is unaffected; `protected_paths` and the
+destructive-shell rules still apply there.
 
 It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
 amend, push, deploy, or credential changes (instructions rule #5).
@@ -231,7 +240,7 @@ intercepts `Skill` calls — though anything a skill *does* (writes, commands) s
 through the guard's approved-file and destructive-command checks, so a skill can never let a
 read-only phase write or let execute touch an unapproved file. See `instructions.md` §Skills.
 If you want hard enforcement of the allowlist itself, add `Skill` to the guard matcher in
-`settings.json` and have `workflow-guard.sh` check the requested skill against `skills.<phase>`.
+`settings.json` and have `workflow-guard.py` check the requested skill against `skills.<phase>`.
 
 ### How do I set up which skills a phase is allowed to use?
 

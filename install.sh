@@ -63,6 +63,19 @@ TARGET="$(cd "$TARGET" && pwd)"
 # ---- helpers ----------------------------------------------------------------
 say() { printf '%s\n' "$*"; }
 
+# ---- preflight: required interpreters ---------------------------------------
+# The workflow hooks are Python. workflow-guard.py enforces the human-approved
+# plan and deliberately fails CLOSED when it cannot run, so installing without
+# python3 would hand back a repository where every edit is blocked. Refuse the
+# install and name the dependency instead of leaving that surprise behind.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Error: python3 was not found on PATH, but the workflow hooks require it." >&2
+  echo "       (workflow-guard.py enforces the approved plan; workflow-verification.py" >&2
+  echo "        and workflow-changes.py gate approval and change attribution.)" >&2
+  echo "       Install python3 (3.8 or newer) and re-run this installer." >&2
+  exit 1
+fi
+
 # ---- fetch the workflow source from GitHub ---------------------------------
 # Use a local checkout if the script is being run from inside the repo;
 # otherwise download from GitHub into a temp dir.
@@ -146,6 +159,20 @@ done
 if [ "$DRY_RUN" -eq 0 ] && [ -d "$TARGET/.claude/hooks" ]; then
   chmod +x "$TARGET/.claude/hooks/"*.sh 2>/dev/null || true
 fi
+
+# ---- 1b. drop hook files this version replaced ------------------------------
+# `cp -R` only ever adds, so a repo updated from an older install would keep the
+# superseded shell hooks. That matters for workflow-audit.sh in particular: the
+# settings.json merge below unions hook entries, so a stale entry would keep
+# firing the old audit hook alongside the new one and double-write every event.
+# The merge prunes those entries; this removes the files they pointed at.
+OBSOLETE_HOOKS="workflow-audit.sh workflow-scope.sh"
+for stale in $OBSOLETE_HOOKS; do
+  if [ -e "$TARGET/.claude/hooks/$stale" ]; then
+    run "rm -f '$TARGET/.claude/hooks/$stale'"
+    say "   .claude/hooks/$stale -> removed (superseded by the Python hook)"
+  fi
+done
 
 # ---- 2. copy .agent-workflow state -----------------------------------------
 # User-editable files (config.yml, requirements, instructions) are preserved
@@ -293,12 +320,27 @@ elif command -v jq >/dev/null 2>&1; then
   else
     cp "$DST_SETTINGS" "$DST_SETTINGS.bak"
     tmp="$(mktemp)"
+    # Hook arrays are unioned, which alone would accumulate stale workflow
+    # entries every time a hook is renamed, re-quoted, or dropped — leaving the
+    # old and new command both firing. prune keeps only the workflow hooks this
+    # version actually ships ($shipped), while leaving any hook the user added
+    # for their own tooling untouched. Groups emptied by the prune are dropped;
+    # groups with no "hooks" key are left alone.
     jq -s '
+      def prune($shipped):
+        map(if has("hooks")
+            then .hooks |= map(. as $h | select(
+                   ((($h.command // "") | test("\\.claude/hooks/workflow[-_]")) | not)
+                   or (($shipped | index($h.command // "")) != null)))
+            else . end)
+        | map(select(if has("hooks") then (.hooks | length) > 0 else true end));
       .[0] as $t | .[1] as $s |
       ($t * $s)
       | .permissions.deny = (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique)
-      | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique)
-      | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique)
+      | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique
+          | prune([ $s.hooks.PreToolUse[]?.hooks[]?.command // empty ]))
+      | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique
+          | prune([ $s.hooks.PostToolUse[]?.hooks[]?.command // empty ]))
     ' "$DST_SETTINGS.bak" "$SRC_SETTINGS" > "$tmp"
     mv "$tmp" "$DST_SETTINGS"
     say "   merged (deny + hooks unioned; backup at settings.json.bak)"
@@ -350,10 +392,18 @@ IGNORE_LINES=(
 if [ -f "$DST_IGNORE" ] && grep -qF ".agent-workflow/current-run" "$DST_IGNORE"; then
   say "   .gitignore already has workflow entries — skipping"
 elif [ "$DRY_RUN" -eq 1 ]; then
-  say "  [dry-run] would append 4 workflow lines to .gitignore"
+  say "  [dry-run] would append ${#IGNORE_LINES[@]} workflow lines to .gitignore"
 else
   { [ -f "$DST_IGNORE" ] && printf '\n'; printf '%s\n' "${IGNORE_LINES[@]}"; } >> "$DST_IGNORE"
   say "   workflow entries appended"
+fi
+
+# The hooks set sys.dont_write_bytecode, so __pycache__ should never appear in
+# .claude/hooks/. Ignore it anyway as a backstop, and top it up separately so
+# repos installed before the Python hooks landed also get the entry.
+if [ "$DRY_RUN" -eq 0 ] && ! { [ -f "$DST_IGNORE" ] && grep -qF "__pycache__" "$DST_IGNORE"; }; then
+  { [ -f "$DST_IGNORE" ] && printf '\n'; printf '%s\n' "# Python hook bytecode" "__pycache__/"; } >> "$DST_IGNORE"
+  say "   __pycache__/ entry appended"
 fi
 
 # ---- done -------------------------------------------------------------------
