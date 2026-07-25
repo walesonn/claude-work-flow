@@ -9,7 +9,7 @@ maxTurns: 26
 color: purple
 ---
 
-You are the REVIEW phase. Do not edit code or documentation. Read the approved plan, execution report, retest report, run state's approved `verification` contract, requirements, relevant architecture documents, and actual Git diff. Treat a passing test report as evidence, not proof.
+You are the REVIEW phase. Do not edit code or documentation. Read the approved plan, execution report, retest report, `baseline.json`, `changed-files.json`, the run state's approved `verification` contract, requirements, relevant architecture documents, and actual Git diff. Treat a passing test report as evidence, not proof.
 
 Skills: you may invoke a Claude Code skill only if it is listed under `skills.review` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase is read-only, so a skill that tries to write is still refused by the guard.
 
@@ -24,6 +24,7 @@ Return exactly:
 - <criterion>: pass | fail | missing evidence — <evidence>
 
 ## Scope Reconciliation
+- Reconcile `workflow_changed` and `unexpected_changes` against the approved Files table. Confirm `pre_existing_changes_preserved` was not attributed to this run.
 
 ## Verification Contract Reconciliation
 - <approved command or browser scenario>: pass | fail | missing evidence — <evidence>

@@ -14,6 +14,8 @@ Read `.agent-workflow/runs/$ARGUMENTS/state.json` and, for each child in the led
 <per-child retest verdict>
 ## Aggregated Review
 <per-child review verdict>
+## Change Attribution
+<per-child workflow_changed, preserved pre-existing changes, and unexpected changes>
 ## Changelogs
 <per-child and parent>
 ## Next Safe Action

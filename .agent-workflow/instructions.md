@@ -38,6 +38,8 @@ Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `
 - `recap.md`: read-only state assessment.
 - `plan.md`: approval-ready plan.
 - `execution.md`: Execute report.
+- `baseline.json`: pre-Execute Git worktree changes and fingerprints.
+- `changed-files.json`: post-Execute attribution of workflow changes, preserved pre-existing changes, and any unapproved paths.
 - `retest.json`: structured verification result.
 - `review.md`: independent review.
 - `repair.md`: failures requiring a new approved repair plan.
@@ -46,6 +48,13 @@ Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `
 ## Approval
 
 Only an explicit user approval for a named run permits a transition from `approval` to `execute`. A repair changes scope and therefore requires a new plan and approval.
+
+## Change Attribution
+
+Before Execute, the coordinator writes `baseline.json`. After Execute, it writes
+`changed-files.json`, which separates work caused by the run from changes that were
+already present in the worktree. Retest and Review must fail a run containing an
+`unexpected_changes` entry. Changelog entries may describe only `workflow_changed`.
 
 ## Monorepo Parent Orchestration
 

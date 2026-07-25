@@ -9,6 +9,7 @@ Read `.agent-workflow/runs/$ARGUMENTS/state.json` and all present report artifac
 ## Run
 ## Phase And Status
 ## Approved Scope
+## Change Attribution
 ## Verification
 ## Review
 ## Changelog
