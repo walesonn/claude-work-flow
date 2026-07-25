@@ -46,4 +46,3 @@ protected_paths:
   - .env
   - .env.*
   - secrets/**
-  - sample-project/**

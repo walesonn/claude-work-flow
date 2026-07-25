@@ -12,5 +12,5 @@
 version: 1
 monorepo:
   children: []
-    # - { name: gef_api, path: gef_api, depends_on: [] }
-    # - { name: gef_ui,  path: gef_ui,  depends_on: [gef_api] }
+    # - { name: api, path: api, depends_on: [] }
+    # - { name: web, path: web, depends_on: [api] }
