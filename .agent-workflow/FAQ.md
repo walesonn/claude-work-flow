@@ -193,8 +193,9 @@ actively **deny**, not merely discourage:
 - **Writes at all** during the read-only phases (recap, plan, approval, retest, review) —
   only run artifacts under `.agent-workflow/runs/` may be written.
 - Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
-- Touching `protected_paths` from `config.yml` — a configurable list of globs, shipping
-  with `.env*` and `secrets/**` protected by default.
+- Editing paths matched by `protected_paths` from `config.yml` — a configurable list of
+  globs enforced by the guard for Claude file-edit tools, shipping with `.env*` and
+  `secrets/**` protected by default.
 
 It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
 amend, push, deploy, or credential changes (instructions rule #5).

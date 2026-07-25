@@ -14,7 +14,7 @@ Create a workflow run for this task: `$ARGUMENTS`.
 6. Write the run ID to `.agent-workflow/current-run`.
 7. Invoke `workflow-recap`; save its unmodified response to `recap.md`.
 8. Set phase to `plan`, invoke `workflow-plan`, and save its unmodified response to `plan.md`.
-9. Extract every path in the plan Files table into `approved_files` in `state.json`. Set `phase: "approval"` and `status: "awaiting-human-approval"`.
+9. Extract every path in the plan Files table into `approved_files` in `state.json`. Validate and persist the exact `## Verification Contract` JSON from the plan with `python3 .claude/hooks/workflow-verification.py attach <plan.md> <state.json>`; stop if it fails. Set `phase: "approval"` and `status: "awaiting-human-approval"` only after the contract is attached and state validation succeeds.
 10. Show the complete plan and acceptance criteria. Stop. Do not invoke `workflow-execute`, edit source files, or infer approval.
 
 Tell the user to inspect `.agent-workflow/runs/<run-id>/plan.md`, then invoke `/workflow-execute <run-id>` only if they approve it.

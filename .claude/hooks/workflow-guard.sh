@@ -64,7 +64,71 @@ raise SystemExit(1)
 PY
 }
 
+# Return success when a path matches one of the protected-path globs configured
+# for the effective project scope. This intentionally uses the small YAML subset
+# accepted by config.yml (a top-level block list) so the hook has no optional
+# PyYAML/ruamel dependency. The built-in secret patterns remain protected even
+# if a malformed configuration omits them.
+is_protected_path() {
+  local path_value="$1"
+  SCOPE_ROOT="$SCOPE_ROOT" PATH_VALUE="$path_value" python3 <<'PY'
+import fnmatch
+import os
+import re
+
+scope_root = os.path.normpath(os.environ["SCOPE_ROOT"])
+raw_path = os.path.normpath(os.environ["PATH_VALUE"])
+if os.path.isabs(raw_path):
+    relative_path = os.path.relpath(raw_path, scope_root)
+else:
+    relative_path = raw_path
+
+# A protected glob applies only inside its project scope.
+if relative_path == ".." or relative_path.startswith(".." + os.sep):
+    raise SystemExit(1)
+
+patterns = [".env", ".env.*", "secrets/**"]
+config_path = os.path.join(scope_root, ".agent-workflow", "config.yml")
+try:
+    lines = open(config_path, encoding="utf-8").read().splitlines()
+except OSError:
+    lines = []
+
+inside_protected_paths = False
+for line in lines:
+    if re.match(r"^protected_paths\s*:\s*(?:#.*)?$", line):
+        inside_protected_paths = True
+        continue
+    if inside_protected_paths and re.match(r"^[^\s#]", line):
+        break
+    if not inside_protected_paths:
+        continue
+    match = re.match(r"^\s*-\s*(.*?)\s*(?:#.*)?$", line)
+    if not match:
+        continue
+    pattern = match.group(1).strip().strip("'\"")
+    if pattern:
+        patterns.append(pattern)
+
+normalized = relative_path.replace(os.sep, "/")
+if any(fnmatch.fnmatchcase(normalized, pattern) for pattern in patterns):
+    raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
 TOOL_NAME="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_name", ""))' <<< "$INPUT")"
+
+# Protected paths are never editable, regardless of the current workflow phase
+# or whether a run is active. In a monorepo, SCOPE_ROOT points to the active
+# child, so its own config.yml controls its protected paths.
+if [[ "$TOOL_NAME" =~ ^(Edit|Write|NotebookEdit)$ ]]; then
+  PATH_VALUE="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input", {}).get("file_path", ""))' <<< "$INPUT")"
+  if is_protected_path "$PATH_VALUE"; then
+    deny "This path matches protected_paths in .agent-workflow/config.yml and may not be modified by the workflow."
+    exit 0
+  fi
+fi
 
 if [[ "$TOOL_NAME" == "Bash" ]]; then
   COMMAND="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input", {}).get("command", ""))' <<< "$INPUT")"

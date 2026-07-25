@@ -62,7 +62,73 @@
     },
     "changelog_file": {
       "type": "string"
+    },
+    "verification": {
+      "type": "object",
+      "required": ["browser_check", "reasons", "commands", "browser_scenarios"],
+      "properties": {
+        "browser_check": {"enum": ["required", "not_required"]},
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["ui_change", "api_or_route_change", "auth_or_authorization_change", "three_or_more_source_files_changed", "not_applicable"]}
+        },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "command", "expected_evidence"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "command": {"type": "string", "minLength": 1},
+              "expected_evidence": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "browser_scenarios": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"browser_check": {"const": "required"}}},
+          "then": {
+            "properties": {
+              "reasons": {"not": {"contains": {"const": "not_applicable"}}},
+              "browser_scenarios": {"minItems": 2}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"browser_check": {"const": "not_required"}}},
+          "then": {
+            "properties": {
+              "reasons": {"minItems": 1, "maxItems": 1, "items": {"const": "not_applicable"}},
+              "browser_scenarios": {"maxItems": 0}
+            }
+          }
+        }
+      ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "enum": ["approval", "execute", "retest", "review", "repair", "changelog", "complete"]
+          }
+        },
+        "required": ["phase"]
+      },
+      "then": {"required": ["verification"]}
+    }
+  ],
   "additionalProperties": true
 }

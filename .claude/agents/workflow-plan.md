@@ -33,8 +33,21 @@ Return exactly the following Markdown template. The orchestrator will persist th
 ## Implementation Steps
 1. <step>
 
-## Verification
-- <command or scenario> — <expected evidence>
+## Verification Contract
+```json
+{
+  "browser_check": "required | not_required",
+  "reasons": ["ui_change | api_or_route_change | auth_or_authorization_change | three_or_more_source_files_changed | not_applicable"],
+  "commands": [
+    {
+      "name": "<stable check name>",
+      "command": "<exact configured command>",
+      "expected_evidence": "<observable passing result>"
+    }
+  ],
+  "browser_scenarios": ["<happy path>", "<relevant error or edge path>"]
+}
+```
 
 ## Acceptance Criteria
 - [ ] <observable, binary condition>
@@ -46,6 +59,8 @@ Return exactly the following Markdown template. The orchestrator will persist th
 Rules:
 - List every intended file path. Use `Create`, `Modify`, or `Delete` as the action.
 - State whether each test already exists or must be added.
-- When this iteration will trigger a browser check (`config.yml` → `verification.browser_required_when`) and `verification.smoke_auth.required` is `true`, state under `## Verification` that the smoke test requires login and name the required env vars (`smoke_auth.username_env` / `smoke_auth.password_env`), noting that `/workflow-execute` will prompt for them if they are unset.
+- The contract is the verification scope the human approves. List every deterministic check selected from `project-profile.json` with its exact command and expected evidence. `commands` must contain at least one configured command.
+- Set `browser_check` to `required` when the proposed change has any configured browser trigger: UI, API/route, authorization, or the configured source-file threshold. Its `reasons` must name every applicable trigger, and it must contain a happy-path and a relevant error/edge scenario. Otherwise set `browser_check` to `not_required`, `reasons` to `["not_applicable"]`, and `browser_scenarios` to `[]`.
+- When `browser_check` is `required` and `verification.smoke_auth.required` is `true`, include the required env-var names (`smoke_auth.username_env` / `smoke_auth.password_env`) in `expected_evidence`; `/workflow-execute` will prompt for them if they are unset.
 - Do not include broad cleanup, drive-by refactors, commits, pushes, deployments, or destructive operations.
 - If information is missing, put a specific question under Risks And Decisions and stop planning that part.
