@@ -153,34 +153,54 @@ commands are still `null`.
 
 When the approved change matches any trigger in `config.yml` → `browser_required_when`:
 a **UI change**, an **API/route change**, an **auth/authorization change**, or **three or
-more source files changed**. Retest then drives Playwright against the configured
-`baseUrl`, running a happy path plus one edge/error path. If there's no safe configured
-dev command to start the app, the browser check is marked `blocked` rather than invented
-(`.claude/agents/workflow-retest.md`).
+more source files changed**. Retest then drives Playwright against `config.yml` →
+`verification.base_url`, running a happy path plus one edge/error path. If `base_url` is
+null, or there's no safe configured dev command to start the app, the browser check is
+marked `blocked` rather than invented (`.claude/agents/workflow-retest.md`).
 
 ### How does the smoke test log into my app?
 
-If your app is behind a login, set `config.yml` → `verification.smoke_auth.required: true`
-and (optionally) `login_url`. You declare only the **names** of the environment variables
-that hold the test login — `username_env` / `password_env`, defaulting to
-`WORKFLOW_TEST_USERNAME` / `WORKFLOW_TEST_PASSWORD` — never the secret values themselves.
+**You write a skill that tells it how.** There is no login configuration in `config.yml`,
+and the workflow does not handle credentials — it never declares, checks, prompts for,
+resolves, or transports them.
 
-The flow is:
+```
+cp .agent-workflow/templates/smoke-login.SKILL.md \
+   .claude/skills/smoke-login/SKILL.md
+```
 
-- **Plan** — when the change triggers a browser check, `workflow-plan` states in
-  `## Verification` that the smoke test needs login and names the required env vars, so you
-  see it before you approve.
-- **Execute** — before retest runs, `/workflow-execute` checks whether those env vars are
-  set. If they are missing it **asks you** for a test account (the same interactive gate as
-  the approval step) and passes the credentials to retest for that run only.
-- **Retest** — logs in via Playwright using those credentials.
+Then rewrite it for your app. That's the whole setup. The file's **existence is the
+switch**: if it's there and a browser check runs, retest reads it and follows it; if it
+isn't, retest drives the scenarios unauthenticated.
 
-Nothing is stored: credentials are never written to `state.json`, the plan, the execution
-report, `retest.json`, or the repo, and never passed on a Bash command line. Because the
-audit hook (`tool-events.jsonl`) records `Bash`/`Edit`/`Write` input but not Playwright,
-a password typed into the login form does not land in the audit log — provided retest
-never echoes it through Bash. Use **test-only, non-production** accounts. If credentials
-are unavailable the browser check is `blocked` (never a pass), naming the env vars to set.
+Nothing in that file is parsed. There is no schema, no required section, and no key the
+workflow looks for — it is instructions for the agent doing the testing, so anything you
+can describe works: a tenant or workspace field, a two-stage form, an OTP step, an API
+token seeded into `localStorage` for an app with no user at all, or an SSO login you
+declare unautomatable so the check reports `blocked` instead of an agent flailing at it.
+This is deliberate: no config schema can cover every way an app authenticates, and "how do
+I log into *this* app" is prose, not schema.
+
+Two rules that do matter:
+
+- **Never put a literal secret in `SKILL.md`.** It is committed repository text and is
+  *not* covered by the `.env` / `**/secrets/**` read denials. Name where a value comes from
+  — an env var, a password-manager CLI, a file outside the repo — never the value.
+- **`settings.json` denies `Read(.env)`, `Read(.env.*)`, `Read(**/.env*)`, and
+  `Read(**/secrets/**)`.** A skill that tells the agent to read a credential from one of
+  those paths is refused by the harness, and the smoke test reports `blocked`.
+
+Nothing is stored: credential values are never written to `state.json`, the plan, the
+execution report, `retest.json`, or the repo, and never echoed through a logged tool.
+Because the audit hook (`tool-events.jsonl`) records `Bash`/`Edit`/`Write` input but not
+Playwright, a password typed into the login form does not land in the audit log — provided
+the skill has retest enter it via Playwright and never `echo` it. Use **test-only,
+non-production** accounts. If the login can't be completed, the browser check is `blocked`
+(never a pass), naming exactly what was missing.
+
+Retest *reads* this skill rather than invoking it, so `skills.retest` stays empty and the
+recommendation to keep the verifier phases skill-free still holds — see
+"How do I set up which skills a phase is allowed to use?" below.
 
 ### What can the AI never do here?
 
@@ -426,5 +446,13 @@ In `.agent-workflow/config.yml`:
 - `context.recent_changelogs` (default `3`) — how many past changelogs a new run sees.
 - `context.max_features_per_iteration` (default `2`) — the per-run scope cap.
 - `verification.require_review` (default `true`) — whether Review must pass.
+- `verification.base_url` (default `null`) — the URL the Playwright smoke test drives. Null
+  means the browser check reports `blocked` rather than guessing an address.
 - `verification.browser_required_when` — the four Playwright triggers.
+- `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
+  invoke. See "How do I set up which skills a phase is allowed to use?".
 - `protected_paths` — globs the workflow refuses to modify.
+
+Smoke-test login is deliberately **not** a config knob: write
+`.claude/skills/smoke-login/SKILL.md` instead (see "How does the smoke test log into my
+app?").

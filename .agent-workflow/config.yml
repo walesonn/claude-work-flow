@@ -6,21 +6,20 @@ context:
   max_features_per_iteration: 2
 verification:
   require_review: true
+  # Base URL the retest browser smoke test drives. Start the app with
+  # `commands.start` from project-profile.json; retest marks the browser check
+  # blocked rather than inventing a startup command.
+  base_url: null # e.g. http://localhost:3000
   browser_required_when:
     - ui_change
     - api_or_route_change
     - auth_or_authorization_change
     - three_or_more_source_files_changed
-  # Login for the retest browser smoke test. Declare only env var NAMES here,
-  # never secret values. When `required` is true and a change triggers a browser
-  # check, /workflow-execute verifies these env vars are set and prompts for them
-  # if missing, then passes them to retest ephemerally (never persisted or logged).
-  smoke_auth:
-    required: false # true if the app needs login for smoke tests
-    login_url: null # relative to baseUrl, or absolute; null = start at baseUrl
-    username_env: WORKFLOW_TEST_USERNAME # env var NAME holding the test username
-    password_env: WORKFLOW_TEST_PASSWORD # env var NAME holding the test password
-    notes: null # optional hints for the login form (selectors/steps)
+  # Login for the smoke test is NOT configured here, and the workflow does not
+  # handle credentials. If your app is behind a login, describe how to log in at
+  # .claude/skills/smoke-login/SKILL.md — start from
+  # .agent-workflow/templates/smoke-login.SKILL.md. That file is committed: name
+  # where credentials come from, never put a secret value in it.
 # Per-phase allowlist of Claude Code skills each phase may invoke.
 # A skill name is its directory under .claude/skills/<name>/SKILL.md.
 # Empty list = that phase may invoke NO skills (this is the default and preserves the

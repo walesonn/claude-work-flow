@@ -61,6 +61,5 @@ Rules:
 - State whether each test already exists or must be added.
 - The contract is the verification scope the human approves. List every deterministic check selected from `project-profile.json` with its exact command and expected evidence. `commands` must contain at least one configured command.
 - Set `browser_check` to `required` when the proposed change has any configured browser trigger: UI, API/route, authorization, or the configured source-file threshold. Its `reasons` must name every applicable trigger, and it must contain a happy-path and a relevant error/edge scenario. Otherwise set `browser_check` to `not_required`, `reasons` to `["not_applicable"]`, and `browser_scenarios` to `[]`.
-- When `browser_check` is `required` and `verification.smoke_auth.required` is `true`, include the required env-var names (`smoke_auth.username_env` / `smoke_auth.password_env`) in `expected_evidence`; `/workflow-execute` will prompt for them if they are unset.
 - Do not include broad cleanup, drive-by refactors, commits, pushes, deployments, or destructive operations.
 - If information is missing, put a specific question under Risks And Decisions and stop planning that part.
