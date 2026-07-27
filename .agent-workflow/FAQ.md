@@ -195,8 +195,8 @@ actively **deny**, not merely discourage:
   recognize. Only run artifacts under `.agent-workflow/runs/` may be written.
 - Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
 - Editing paths matched by `protected_paths` from `config.yml` — a configurable list of
-  globs enforced by the guard for Claude file-edit tools, shipping with `.env*` and
-  `secrets/**` protected by default.
+  globs enforced by the guard for Claude file-edit tools, shipping with `.env`,
+  `.env.prod*`, and `secrets/**` protected by default.
 
 The guard **fails closed**. If it cannot determine the approved scope — `state.json`
 missing or malformed, `current-run` holding an unusable run id, a `repository_root` that

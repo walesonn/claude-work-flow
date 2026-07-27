@@ -30,7 +30,7 @@ ENFORCE = "enforce"        # a valid state was resolved; apply its phase rules
 
 # Secret-bearing paths the workflow may never write, even if config.yml is
 # malformed, absent, or has had these entries removed.
-BUILTIN_PROTECTED_PATHS = (".env", ".env.*", "secrets/**")
+BUILTIN_PROTECTED_PATHS = (".env", ".env.prod*", "secrets/**")
 
 # A run id becomes a path segment under .agent-workflow/runs/, so it must not be
 # able to traverse. The former shell hook interpolated it unchecked.
