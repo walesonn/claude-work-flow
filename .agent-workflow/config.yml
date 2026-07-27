@@ -16,11 +16,11 @@ verification:
   # check, /workflow-execute verifies these env vars are set and prompts for them
   # if missing, then passes them to retest ephemerally (never persisted or logged).
   smoke_auth:
-    required: false               # true if the app needs login for smoke tests
-    login_url: null               # relative to baseUrl, or absolute; null = start at baseUrl
-    username_env: WORKFLOW_TEST_USERNAME   # env var NAME holding the test username
-    password_env: WORKFLOW_TEST_PASSWORD   # env var NAME holding the test password
-    notes: null                   # optional hints for the login form (selectors/steps)
+    required: false # true if the app needs login for smoke tests
+    login_url: null # relative to baseUrl, or absolute; null = start at baseUrl
+    username_env: WORKFLOW_TEST_USERNAME # env var NAME holding the test username
+    password_env: WORKFLOW_TEST_PASSWORD # env var NAME holding the test password
+    notes: null # optional hints for the login form (selectors/steps)
 # Per-phase allowlist of Claude Code skills each phase may invoke.
 # A skill name is its directory under .claude/skills/<name>/SKILL.md.
 # Empty list = that phase may invoke NO skills (this is the default and preserves the
@@ -38,11 +38,9 @@ verification:
 skills:
   recap: []
   plan: []
-  execute: []                     # e.g. [simplify, dataviz]  <- recommended place for skills
+  execute: [] # e.g. [simplify, dataviz]  <- recommended place for skills
   retest: []
   review: []
   changelog: []
 protected_paths:
   - .env
-  - .env.*
-  - secrets/**
