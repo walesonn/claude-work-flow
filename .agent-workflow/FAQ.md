@@ -360,6 +360,41 @@ no special handling for skills as a category — if the task is literally "add t
 list its files under the plan's `## Files` table with `Create`/`Modify`/`Delete` like any
 other repository file.
 
+### Can a phase use an MCP server?
+
+Yes, for **reading**, when the project opts in through the `mcp` map in
+`.agent-workflow/config.yml`. Every list ships empty, so no phase calls an MCP server by
+default. The motivating case is planning UI work against a real design project instead of
+guessing at it:
+
+```yaml
+mcp:
+  plan: [claude-design]     # everything else stays []
+```
+
+`retest`'s Playwright access is separate and built into that agent — it needs no `mcp`
+entry, exactly as `smoke-login` needs no `skills` entry.
+
+**Reads only, and that limit is not negotiable per project.** No phase may create, write,
+delete, share, or publish through an MCP tool. The reason is the hooks: both the guard
+(`PreToolUse`) and the audit hook (`PostToolUse`) are registered against the matcher
+`Bash|Edit|Write|NotebookEdit`, so an MCP call matches neither. An MCP write would be
+unchecked by the guard *and* missing from `tool-events.jsonl`, which is the run's own record
+of what happened. A read that goes unrecorded changes nothing; a write that goes unrecorded
+puts a phase outside the evidence trail the whole approval model rests on. So if you grep
+`tool-events.jsonl` for MCP activity and find none, that is expected — not a bug.
+
+**Widening MCP access is a change to the workflow, not a config edit.** `config.yml` records
+which servers a phase may use, but the enforceable gate is the `tools:` allowlist in the
+phase agent's frontmatter, which names permitted MCP tools one by one. `install.sh`
+overwrites `.claude/agents/` on every update (`.claude/` is the tool itself) while preserving
+and key-merging `config.yml` — so a hand-edited agent frontmatter is lost on the next update.
+To add a server, add its read-only tools to the shipped agent and send a patch.
+
+If a listed server is not connected in the session, its tools are absent and the phase
+carries on without them, noting the gap — a plan records it under `## Risks And Decisions`.
+That is not `blocked`; only verification that must run and cannot is blocked.
+
 ---
 
 ## State, memory & scale
@@ -451,6 +486,8 @@ In `.agent-workflow/config.yml`:
 - `verification.browser_required_when` — the four Playwright triggers.
 - `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
   invoke. See "How do I set up which skills a phase is allowed to use?".
+- `mcp.<phase>` (all default empty) — per-phase allowlist of MCP servers that phase may
+  read from. See "Can a phase use an MCP server?".
 - `protected_paths` — globs the workflow refuses to modify.
 
 Smoke-test login is deliberately **not** a config knob: write

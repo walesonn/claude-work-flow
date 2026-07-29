@@ -41,5 +41,23 @@ skills:
   retest: []
   review: []
   changelog: []
+# Per-phase allowlist of MCP servers each phase may call. Read-only tools only: repository
+# changes must go through Edit/Write so the guard can check them against approved_files,
+# and the workflow never mutates anything on the far side of an MCP server.
+# Empty list = that phase calls no MCP server (this is the default and preserves the
+# original behavior). Enforcement here is soft, exactly like `skills` above: the hard gate
+# is each agent's `tools:` frontmatter, which ships with the workflow.
+#
+# RECOMMENDATION: leave every list empty unless a phase genuinely needs a fact that lives
+# outside the repository. `plan` is the one phase where reading an external spec — a
+# claude-design project, say — measurably improves the artifact a human is about to
+# approve. `retest`'s Playwright access is built into that agent and needs no entry here.
+mcp:
+  recap: []
+  plan: [] # e.g. [claude-design]
+  execute: []
+  retest: []
+  review: []
+  changelog: []
 protected_paths:
   - .env

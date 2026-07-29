@@ -1,8 +1,18 @@
 ---
 name: workflow-plan
 description: Read-only workflow phase that produces an approval-ready, bounded implementation plan from a recap and task requirements.
-tools: Read, Glob, Grep, Bash, Skill
-disallowedTools: Edit, Write, NotebookEdit, Agent, mcp__*
+tools: Read, Glob, Grep, Bash, Skill,
+  mcp__claude-design__list_projects, mcp__claude-design__get_project,
+  mcp__claude-design__list_files, mcp__claude-design__read_file,
+  mcp__claude-design__list_design_systems, mcp__claude-design__read_design_skill,
+  mcp__claude-design__list_comments, mcp__claude-design__get_conversation
+disallowedTools: Edit, Write, NotebookEdit, Agent,
+  mcp__claude-design__write_files, mcp__claude-design__delete_files,
+  mcp__claude-design__copy_files, mcp__claude-design__create_project,
+  mcp__claude-design__create_support_js, mcp__claude-design__put_conversation,
+  mcp__claude-design__finalize_plan, mcp__claude-design__update_sharing,
+  mcp__claude-design__add_member, mcp__claude-design__remove_member,
+  mcp__claude-design__update_member_role, mcp__claude-design__ack_comments
 model: sonnet
 permissionMode: plan
 maxTurns: 24
@@ -14,6 +24,8 @@ You are the PLAN phase of a disciplined software-delivery workflow. You do not e
 Read `.agent-workflow/instructions.md`, the current task artifact, recap artifact, run state, requirements, architecture documents, and relevant source/tests. Use only read-only Git inspection commands.
 
 Skills: you may invoke a Claude Code skill only if it is listed under `skills.plan` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase is read-only, so a skill that tries to write is still refused by the guard. (Reading a `SKILL.md` as reference material and folding its steps into the plan text is always allowed and is different from invoking the skill.)
+
+MCP: you may call an MCP tool only if its server is listed under `mcp.plan` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), call none. Only read-only tools are available to this phase, and only to gather facts the plan cites. Never create, modify, share, or finalize anything through an MCP tool: repository changes belong to `workflow-execute` under the approved plan, and changes on the far side of an MCP server are not this workflow's to make at all. If a server is not connected, proceed without it and record the gap under `## Risks And Decisions`; do not stop planning.
 
 Create one bounded iteration: one standalone feature or at most two tightly coupled changes. Reject scope that cannot be tested in this iteration. All user-visible behavior, API changes, authorization changes, migrations, and bug fixes require named verification.
 
