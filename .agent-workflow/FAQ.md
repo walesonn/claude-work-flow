@@ -34,7 +34,10 @@ or user files without approval (`.claude/commands/workflow-init.md`).
 
 - **`existing`** inspects your manifests, lockfiles, CI, test locations, and Git state,
   then records what it *observed* into `project-profile.json`. Unknown commands are
-  recorded as `null` — it will not guess or run install/build/test commands.
+  recorded as `null` — it will not guess or run install/build/test commands. It also
+  checks `.agent-workflow/architecture/`: if that directory has no files beyond
+  `README.md`, init seeds concise requirements and architecture context for future runs;
+  if real architecture files already exist, init leaves them alone.
 - **`new`** creates a `requirements/requirements.md` from the template (if absent) and
   records `mode: new`.
 
@@ -387,9 +390,11 @@ puts a phase outside the evidence trail the whole approval model rests on. So if
 **Widening MCP access is a change to the workflow, not a config edit.** `config.yml` records
 which servers a phase may use, but the enforceable gate is the `tools:` allowlist in the
 phase agent's frontmatter, which names permitted MCP tools one by one. `install.sh`
-overwrites `.claude/agents/` on every update (`.claude/` is the tool itself) while preserving
-and key-merging `config.yml` — so a hand-edited agent frontmatter is lost on the next update.
-To add a server, add its read-only tools to the shipped agent and send a patch.
+updates `.claude/agents/` on every update (`.claude/` is the tool itself) and backs up
+changed managed files in place as `<file>.bak`, while preserving and key-merging
+`config.yml` — so a hand-edited agent frontmatter is still replaced on the next update,
+but the pre-update copy remains beside it. To add a server, add its read-only tools to the
+shipped agent and send a patch.
 
 If a listed server is not connected in the session, its tools are absent and the phase
 carries on without them, noting the gap — a plan records it under `## Risks And Decisions`.
@@ -405,6 +410,32 @@ In `.agent-workflow/runs/<run-id>/state.json`, validated against
 `run-state.schema.json`. It tracks `run_id`, `phase`, `status`, `task_file`,
 `approved_files`, `repository_root`, and timestamps. The active run is pointed to by
 `.agent-workflow/current-run`, which the hooks read to enforce the current phase.
+
+### Can I start multiple workflow tasks at once?
+
+**No — not from the same repository root.** This workflow has one active run pointer,
+`.agent-workflow/current-run`, and both `/workflow-plan` and `/workflow-mono-plan` must
+refuse to create a new run while that pointer names any non-complete run. Use
+`/workflow-status <run-id>` or `/workflow-resume <run-id>` to finish or unblock the
+active run before starting another.
+
+For monorepos, parent orchestration is also deliberately sequential: one parent run may
+touch multiple children, but `/workflow-mono-execute` activates and verifies one child at
+a time through the single `active_child` field. The workflow does not implement
+child-scoped or file-scoped concurrent locking. If you need true parallel work, run
+separate sessions from independent child project roots that each have their own workflow
+install and state, not through one parent orchestration run.
+
+### What if a project has no requirements or architecture docs?
+
+The workflow does not require those files to exist before planning. Instead, Recap, Plan,
+Execute, Review, Mono Recap, and Mono Plan must include `## Durable Context Used`.
+
+That section cites requirement IDs and architecture files when present. When they are
+missing, the phase must say so explicitly and cite fallback evidence such as
+`project-profile.json`, source files, tests, public APIs/routes, and recent changelogs.
+For monorepos, parent phases check each child first, then root workflow context, before
+falling back to observed child evidence.
 
 ### When I start a fresh run, does the agent read other run directories?
 
@@ -440,30 +471,33 @@ see more history, raise `recent_changelogs` in `config.yml`.
 
 ### Does the workflow analyze my codebase and generate documentation for future runs?
 
-Partly, but not as a dedicated feature — there is **no phase that scans the whole
-codebase and auto-generates architecture or overview docs**. What it actually does is
-narrower:
+Partly. Init can seed durable context for an existing project when no architecture notes
+exist yet, but normal workflow phases remain task-scoped. What it actually does is:
 
 1. **Light factual profiling at init** (`existing` mode only): `/workflow-init existing`
    inspects manifests, lockfiles, CI, test locations, and Git state and writes
    `project-profile.json` **from observed facts only** — it records unknown commands as
-   `null` and won't guess or run them (`.claude/commands/workflow-init.md`). That's a
-   structured facts file, not prose docs and not deep analysis.
-2. **Per-run, task-scoped recap**: recap reads only "code and tests **relevant to the
+   `null` and won't guess or run them (`.claude/commands/workflow-init.md`).
+2. **One-time durable context seeding when architecture is empty**: if
+   `.agent-workflow/architecture/` is absent, empty, or contains only `README.md`,
+   `/workflow-init existing` also inspects the existing project, updates
+   `.agent-workflow/requirements/requirements.md`, and creates concise architecture notes
+   under `.agent-workflow/architecture/`. It preserves user-authored requirements content,
+   cites inspected files, and does not change application code. If any non-README
+   architecture file already exists, init preserves it and does not regenerate durable
+   context.
+3. **Per-run, task-scoped recap**: recap reads only "code and tests **relevant to the
    task**" and writes `recap.md` (`.claude/agents/workflow-recap.md`). It is scoped to the
    current task, not a repo-wide survey, and it lives in that run's directory — the next
    run does **not** read it.
-3. **Changelogs**: the one artifact generated *for* future runs. Successful runs write an
+4. **Changelogs**: the one artifact generated *for* future runs. Successful runs write an
    evidence-based entry to `changelog/`; the next run's recap reads the latest 3. It's a
    change log, not a codebase description.
 
-What it deliberately does **not** do: it never auto-populates `architecture/` (that
-README asks *you* to record the observed architecture and constraining decisions), and
-`requirements/requirements.md` is a human-authored template, not generated from code. So
-the durable cross-run "documentation" — `requirements/`, `architecture/`, and the
-changelogs — is the memory channel, and **you seed the first two by hand.** A one-time
-manual pass to draft `architecture/` docs and fill in real `project-profile.json`
-commands is a good idea before starting serious work.
+The durable cross-run documentation is still intentionally bounded:
+`requirements/`, `architecture/`, and changelogs. Init seeds the first two only when
+architecture is otherwise empty; after that, maintain them deliberately as the project
+evolves and fill in real `project-profile.json` commands before starting serious work.
 
 ### How do I check where a run stands, or resume an interrupted one?
 

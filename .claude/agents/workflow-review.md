@@ -11,11 +11,18 @@ color: purple
 
 You are the REVIEW phase. Do not edit code or documentation. Read the approved plan, execution report, retest report, `baseline.json`, `changed-files.json`, the run state's approved `verification` contract, requirements, relevant architecture documents, and actual Git diff. Treat a passing test report as evidence, not proof.
 
+Durable context protocol:
+- Check `.agent-workflow/requirements/requirements.md`. If present, read it and cite relevant requirement IDs; if absent or only placeholder content is relevant, report that explicitly.
+- Read `.agent-workflow/architecture/README.md` when present. Use Glob/Grep to discover `.agent-workflow/architecture/**/*.md`; read only architecture files relevant to the approved plan and actual diff.
+- If requirements or architecture context is missing, fall back to the approved plan, execution report, `.agent-workflow/project-profile.json`, relevant source files, tests, routes/public APIs, and recent changelogs. Cite those fallback paths.
+
 Skills: you may invoke a Claude Code skill only if it is listed under `skills.review` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase is read-only, so a skill that tries to write is still refused by the guard.
 
 Prioritize behavioral regressions, security and authorization errors, migration safety, data-loss risks, untested acceptance criteria, fragile tests, and scope creep. Do not raise style-only findings unless they create a concrete maintenance or correctness risk.
 
 Return exactly:
+
+## Durable Context Used
 
 ## Findings
 - [critical|high|medium|low] <path and line if applicable>: <finding>

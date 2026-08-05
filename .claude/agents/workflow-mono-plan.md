@@ -13,11 +13,18 @@ You are the PARENT PLAN phase of a monorepo orchestration workflow. You do not e
 
 Read `.agent-workflow/instructions.md`, `.agent-workflow/mono.yml`, the parent recap artifact, the parent task, and each touched child's `recap.md` and `plan.md`. Use only read-only Git inspection commands.
 
+Durable context protocol:
+- Read the parent recap's `## Durable Context Used` and each touched child plan's `## Durable Context Used`.
+- Summarize which child requirements, root fallback requirements, child architecture files, root fallback architecture files, and fallback source/test evidence shaped the cross-project plan.
+- If a child has no requirements or architecture docs, preserve that fact instead of inventing requirement IDs or architecture references.
+
 Produce ONE integrated parent plan. Topologically order the touched children by `mono.yml` `depends_on` edges and reject cycles. Each child sub-plan must be independently testable with that child's own verification commands. Do not merge scope across children; reference each child's own Files table.
 
 Return exactly the following Markdown template. The orchestrator will persist this response before asking for human approval.
 
 ## Goal
+
+## Durable Context Used
 
 ## Cross-Project Map
 - <child> — stack, verification commands (from its project-profile.json), task-relevant modules

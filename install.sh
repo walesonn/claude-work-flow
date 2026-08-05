@@ -4,7 +4,8 @@
 #
 # Fetches the workflow from GitHub and copies its machinery (.claude
 # agents/commands/hooks + .agent-workflow state) into a target repository,
-# SAFELY MERGING the files that commonly already exist there
+# backing up replaced managed files in place as <file>.bak and SAFELY MERGING
+# the files that commonly already exist there
 # (.claude/settings.json, CLAUDE.md, .gitignore) instead of overwriting them.
 # README.md is intentionally never copied — it documents the workflow repo and
 # plays no functional role.
@@ -144,15 +145,58 @@ run() {
   fi
 }
 
+copy_with_sidecar_backup() {
+  src="$1"
+  dest="$2"
+  label="$3"
+
+  if [ -e "$dest" ] && [ ! -f "$dest" ]; then
+    echo "Error: cannot replace non-file path: $dest" >&2
+    exit 1
+  fi
+
+  if [ ! -e "$dest" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      say "     + $label -> would add"
+    else
+      mkdir -p "$(dirname "$dest")"
+      cp "$src" "$dest"
+      say "     + $label -> added"
+    fi
+    return 0
+  fi
+
+  if cmp -s "$src" "$dest"; then
+    say "     = $label -> unchanged"
+    return 0
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    say "     ~ $label -> would back up to $(basename "$dest").bak"
+    say "     ~ $label -> would update"
+  else
+    cp -p "$dest" "$dest.bak"
+    cp "$src" "$dest"
+    say "     ~ $label -> backed up to $(basename "$dest").bak"
+    say "     ~ $label -> updated"
+  fi
+}
+
 # ---- 1. copy the .claude machinery (agents / commands / hooks) --------------
 # These are the tool itself and are safe to overwrite on install/update.
 say "1. Copying .claude machinery (agents, commands, hooks)..."
 run "mkdir -p '$TARGET/.claude'"
 for sub in agents commands hooks; do
   if [ -d "$SOURCE_DIR/.claude/$sub" ]; then
-    run "mkdir -p '$TARGET/.claude/$sub'"
-    run "cp -R '$SOURCE_DIR/.claude/$sub/.' '$TARGET/.claude/$sub/'"
-    say "   .claude/$sub/ -> copied"
+    say "   .claude/$sub/"
+    ( cd "$SOURCE_DIR/.claude/$sub" && find . -type f -print0 ) | \
+    while IFS= read -r -d '' f; do
+      rel="${f#./}"
+      copy_with_sidecar_backup \
+        "$SOURCE_DIR/.claude/$sub/$f" \
+        "$TARGET/.claude/$sub/$f" \
+        ".claude/$sub/$rel"
+    done
   fi
 done
 # ensure hook scripts stay executable
@@ -183,29 +227,31 @@ if [ ! -d "$TARGET/.agent-workflow" ]; then
   say "   .agent-workflow/ -> created (fresh copy)"
 else
   say "   .agent-workflow/ exists — preserving user content"
-  if [ "$DRY_RUN" -eq 0 ]; then
-    ( cd "$SOURCE_DIR/.agent-workflow" && find . -type f -print0 ) | \
-    while IFS= read -r -d '' f; do
-      # config.yml is user-editable and handled by the dedicated merge step below,
-      # so it is never overwritten here (not even with --force). mono.yml is the
-      # user-editable monorepo registry, handled by the copy-if-absent step below.
-      case "$f" in
-        ./config.yml) continue ;;
-        ./mono.yml) continue ;;
-      esac
-      dest="$TARGET/.agent-workflow/$f"
-      if [ ! -e "$dest" ]; then
-        mkdir -p "$(dirname "$dest")"
-        cp "$SOURCE_DIR/.agent-workflow/$f" "$dest"
-        say "     + added $f"
-      elif [ "$FORCE" -eq 1 ]; then
-        cp "$SOURCE_DIR/.agent-workflow/$f" "$dest"
-        say "     ~ refreshed $f (--force)"
-      fi
-    done
-  else
-    say "  [dry-run] would add missing files (and refresh all with --force)"
-  fi
+  ( cd "$SOURCE_DIR/.agent-workflow" && find . -type f -print0 ) | \
+  while IFS= read -r -d '' f; do
+    # config.yml is user-editable and handled by the dedicated merge step below,
+    # so it is never overwritten here (not even with --force). mono.yml is the
+    # user-editable monorepo registry, handled by the copy-if-absent step below.
+    case "$f" in
+      ./config.yml) continue ;;
+      ./mono.yml) continue ;;
+    esac
+    rel="${f#./}"
+    dest="$TARGET/.agent-workflow/$f"
+    if [ ! -e "$dest" ]; then
+      copy_with_sidecar_backup \
+        "$SOURCE_DIR/.agent-workflow/$f" \
+        "$dest" \
+        ".agent-workflow/$rel"
+    elif [ "$FORCE" -eq 1 ]; then
+      copy_with_sidecar_backup \
+        "$SOURCE_DIR/.agent-workflow/$f" \
+        "$dest" \
+        ".agent-workflow/$rel"
+    else
+      say "     = .agent-workflow/$rel -> preserved"
+    fi
+  done
 fi
 
 # ---- 3. merge .agent-workflow/config.yml -----------------------------------
