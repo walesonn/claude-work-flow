@@ -1,0 +1,165 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GUARD = ROOT / ".claude" / "hooks" / "workflow-guard.py"
+AUDIT = ROOT / ".claude" / "hooks" / "workflow-audit.py"
+
+
+class WorkflowGuardIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.project = Path(self.temp.name)
+        (self.project / ".agent-workflow" / "runs" / "run-1").mkdir(parents=True)
+        (self.project / ".agent-workflow" / "current-run").write_text("run-1\n")
+        (self.project / ".agent-workflow" / "config.yml").write_text(
+            "protected_paths:\n  - .env\n"
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_state(self, **overrides):
+        state = {
+            "run_id": "run-1",
+            "phase": "plan",
+            "status": "running",
+            "repository_root": ".",
+            "approved_files": [],
+        }
+        state.update(overrides)
+        (self.project / ".agent-workflow" / "runs" / "run-1" / "state.json").write_text(
+            json.dumps(state)
+        )
+
+    def call(self, tool_name, tool_input):
+        env = dict(os.environ)
+        env["CLAUDE_PROJECT_DIR"] = str(self.project)
+        return subprocess.run(
+            ["python3", str(GUARD)],
+            input=json.dumps({"tool_name": tool_name, "tool_input": tool_input}),
+            text=True,
+            capture_output=True,
+            cwd=self.project,
+            env=env,
+            check=False,
+        )
+
+    def call_audit(self, event):
+        env = dict(os.environ)
+        env["CLAUDE_PROJECT_DIR"] = str(self.project)
+        return subprocess.run(
+            ["python3", str(AUDIT)],
+            input=json.dumps(event),
+            text=True,
+            capture_output=True,
+            cwd=self.project,
+            env=env,
+            check=False,
+        )
+
+    def assert_denied(self, result, phrase):
+        self.assertEqual(result.returncode, 0)
+        payload = json.loads(result.stdout)
+        hook = payload["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn(phrase, hook["permissionDecisionReason"])
+
+    def test_plan_blocks_source_write_but_allows_run_artifact(self):
+        self.write_state(phase="plan")
+        denied = self.call("Write", {"file_path": "src/app.js"})
+        self.assert_denied(denied, "read-only")
+
+        allowed = self.call(
+            "Write", {"file_path": ".agent-workflow/runs/run-1/plan.md"}
+        )
+        self.assertEqual(allowed.returncode, 0)
+        self.assertEqual(allowed.stdout, "")
+
+    def test_execute_allows_only_approved_files(self):
+        self.write_state(phase="execute", approved_files=["src/approved.js"])
+        allowed = self.call("Edit", {"file_path": "src/approved.js"})
+        self.assertEqual(allowed.stdout, "")
+
+        denied = self.call("Write", {"file_path": "src/surprise.js"})
+        self.assert_denied(denied, "outside the human-approved plan")
+
+    def test_changelog_allows_only_declared_changelog(self):
+        self.write_state(
+            phase="changelog",
+            changelog_file=".agent-workflow/changelog/run-1.md",
+        )
+        allowed = self.call(
+            "Write", {"file_path": ".agent-workflow/changelog/run-1.md"}
+        )
+        self.assertEqual(allowed.stdout, "")
+
+        denied = self.call("Write", {"file_path": "CHANGELOG.md"})
+        self.assert_denied(denied, "may write only")
+
+    def test_destructive_commands_and_protected_paths_are_always_blocked(self):
+        self.write_state(phase="execute", approved_files=[".env"])
+        protected = self.call("Write", {"file_path": ".env"})
+        self.assert_denied(protected, "protected_paths")
+
+        destructive = self.call("Bash", {"command": "git push origin main"})
+        self.assert_denied(destructive, "destructive")
+
+    def test_monorepo_guard_uses_the_active_child_scope(self):
+        child_run = self.project / "api" / ".agent-workflow" / "runs" / "child-1"
+        child_run.mkdir(parents=True)
+        child_state = {
+            "run_id": "child-1",
+            "phase": "execute",
+            "status": "running",
+            "repository_root": "api",
+            "approved_files": ["src/api.py"],
+        }
+        (child_run / "state.json").write_text(json.dumps(child_state))
+        self.write_state(
+            mono=True,
+            active_child="api",
+            children=[
+                {
+                    "name": "api",
+                    "state_file": "api/.agent-workflow/runs/child-1/state.json",
+                }
+            ],
+        )
+
+        approved = self.call(
+            "Write", {"file_path": str(self.project / "api" / "src" / "api.py")}
+        )
+        self.assertEqual(approved.stdout, "")
+        denied = self.call(
+            "Write", {"file_path": str(self.project / "api" / "src" / "extra.py")}
+        )
+        self.assert_denied(denied, "outside the human-approved plan")
+
+    def test_opencode_event_is_recorded_in_the_active_run_audit(self):
+        self.write_state(phase="execute", approved_files=["src/app.js"])
+        event = {
+            "runtime": "opencode",
+            "tool_name": "edit",
+            "tool_input": {"filePath": "src/app.js"},
+        }
+        result = self.call_audit(event)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = (
+            self.project
+            / ".agent-workflow"
+            / "runs"
+            / "run-1"
+            / "tool-events.jsonl"
+        ).read_text().splitlines()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(json.loads(records[0])["event"], event)
+
+
+if __name__ == "__main__":
+    unittest.main()

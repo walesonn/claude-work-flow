@@ -1,0 +1,14 @@
+---
+description: Inspect a workflow run and resume only its safe next action.
+argument-hint: "run-id"
+agent: build
+subtask: false
+---
+
+Inspect `.agent-workflow/runs/$ARGUMENTS/state.json`, reports, and current Git state. Do not edit source code merely to resume.
+
+- If status is `awaiting-human-approval`, display the plan and tell the user to invoke `/workflow-execute $ARGUMENTS` after approval.
+- If phase is `repair`, create a new repair plan through `/workflow-plan`, citing the previous run's failures. Do not reuse an old approval for changed scope.
+- If status is `blocked`, identify the exact missing prerequisite and ask for the minimum user action.
+- If the process was interrupted in `recap`, `plan`, `retest`, `review`, or `changelog`, continue only that phase after confirming no source changes occurred since the stored snapshot. Otherwise, return to planning.
+- If status is `passed`, summarize the evidence and make no changes.

@@ -366,14 +366,19 @@ other repository file.
 ### Can a phase use an MCP server?
 
 Yes, for **reading**, when the project opts in through the `mcp` map in
-`.agent-workflow/config.yml`. Every list ships empty, so no phase calls an MCP server by
-default. The motivating case is planning UI work against a real design project instead of
-guessing at it:
+`.agent-workflow/config.yml`. This checkout enables Atlassian for both planning phases and
+leaves every other phase empty:
 
 ```yaml
 mcp:
-  plan: [claude-design]     # everything else stays []
+  plan: [atlassian]
+  mono_plan: [atlassian]
 ```
+
+The shipped Atlassian allowlist covers Jira and Confluence reads/searches only. It omits
+all create, edit, comment, transition, and other mutation tools. It also omits Atlassian
+tools whose single interface mixes read and write actions, because the agent permission
+gate operates at tool granularity rather than inspecting tool arguments.
 
 `retest`'s Playwright access is separate and built into that agent — it needs no `mcp`
 entry, exactly as `smoke-login` needs no `skills` entry.
@@ -520,8 +525,9 @@ In `.agent-workflow/config.yml`:
 - `verification.browser_required_when` — the four Playwright triggers.
 - `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
   invoke. See "How do I set up which skills a phase is allowed to use?".
-- `mcp.<phase>` (all default empty) — per-phase allowlist of MCP servers that phase may
-  read from. See "Can a phase use an MCP server?".
+- `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` and
+  `mono_plan` ship with `[atlassian]`; the remaining phase lists are empty. See "Can a
+  phase use an MCP server?".
 - `protected_paths` — globs the workflow refuses to modify.
 
 Smoke-test login is deliberately **not** a config knob: write

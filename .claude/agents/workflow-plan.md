@@ -5,14 +5,41 @@ tools: Read, Glob, Grep, Bash, Skill,
   mcp__claude-design__list_projects, mcp__claude-design__get_project,
   mcp__claude-design__list_files, mcp__claude-design__read_file,
   mcp__claude-design__list_design_systems, mcp__claude-design__read_design_skill,
-  mcp__claude-design__list_comments, mcp__claude-design__get_conversation
+  mcp__claude-design__list_comments, mcp__claude-design__get_conversation,
+  mcp__atlassian__atlassianUserInfo, mcp__atlassian__getAccessibleAtlassianResources,
+  mcp__atlassian__getJiraIssue, mcp__atlassian__getJiraIssueRemoteIssueLinks,
+  mcp__atlassian__getJiraIssueTypeMetaWithFields, mcp__atlassian__getJiraProjectIssueTypesMetadata,
+  mcp__atlassian__getIssueLinkTypes, mcp__atlassian__getTransitionsForJiraIssue,
+  mcp__atlassian__getVisibleJiraProjects, mcp__atlassian__lookupJiraAccountId,
+  mcp__atlassian__searchJiraIssuesUsingJql,
+  mcp__atlassian__getConfluencePage, mcp__atlassian__getConfluencePageDescendants,
+  mcp__atlassian__getConfluencePageFooterComments, mcp__atlassian__getConfluencePageInlineComments,
+  mcp__atlassian__getConfluenceCommentChildren, mcp__atlassian__getConfluenceSpaces,
+  mcp__atlassian__getPagesInConfluenceSpace, mcp__atlassian__searchConfluenceUsingCql,
+  mcp__atlassian__searchAtlassian, mcp__atlassian__fetchAtlassian,
+  mcp__open-pencil__list_documents, mcp__open-pencil__list_pages, mcp__open-pencil__get_current_page, mcp__open-pencil__get_page_tree, mcp__open-pencil__page_bounds,
+  mcp__open-pencil__viewport_get, mcp__open-pencil__get_selection, mcp__open-pencil__get_node, mcp__open-pencil__node_tree, mcp__open-pencil__node_children,
+  mcp__open-pencil__node_ancestors, mcp__open-pencil__node_bounds, mcp__open-pencil__node_bindings, mcp__open-pencil__path_get, mcp__open-pencil__describe, mcp__open-pencil__get_jsx,
+  mcp__open-pencil__find_nodes, mcp__open-pencil__query_nodes, mcp__open-pencil__get_components, mcp__open-pencil__find_variables, mcp__open-pencil__list_variables,
+  mcp__open-pencil__get_variable, mcp__open-pencil__list_collections, mcp__open-pencil__get_collection, mcp__open-pencil__list_fonts, mcp__open-pencil__list_available_fonts,
+  mcp__open-pencil__analyze_colors, mcp__open-pencil__analyze_typography, mcp__open-pencil__analyze_spacing, mcp__open-pencil__analyze_overlaps, mcp__open-pencil__analyze_clusters,
+  mcp__open-pencil__design_to_component_map, mcp__open-pencil__design_to_tokens, mcp__open-pencil__diff_show, mcp__open-pencil__diff_jsx, mcp__open-pencil__export_image,
+  mcp__open-pencil__export_svg, mcp__open-pencil__export_pdf, mcp__open-pencil__search_icons, mcp__open-pencil__get_codegen_prompt, mcp__open-pencil__calc
 disallowedTools: Edit, Write, NotebookEdit, Agent,
   mcp__claude-design__write_files, mcp__claude-design__delete_files,
   mcp__claude-design__copy_files, mcp__claude-design__create_project,
   mcp__claude-design__create_support_js, mcp__claude-design__put_conversation,
   mcp__claude-design__finalize_plan, mcp__claude-design__update_sharing,
   mcp__claude-design__add_member, mcp__claude-design__remove_member,
-  mcp__claude-design__update_member_role, mcp__claude-design__ack_comments
+  mcp__claude-design__update_member_role, mcp__claude-design__ack_comments,
+  mcp__atlassian__addCommentToJiraIssue, mcp__atlassian__addWorklogToJiraIssue,
+  mcp__atlassian__createJiraIssue, mcp__atlassian__editJiraIssue,
+  mcp__atlassian__transitionJiraIssue, mcp__atlassian__createConfluencePage,
+  mcp__atlassian__updateConfluencePage, mcp__atlassian__createConfluenceFooterComment,
+  mcp__atlassian__createConfluenceInlineComment, mcp__atlassian__updateJsmOpsAlert,
+  mcp__atlassian__addTeamworkGraphContext, mcp__atlassian__createCompassComponent,
+  mcp__atlassian__createCompassComponentRelationship,
+  mcp__atlassian__createCompassCustomFieldDefinition
 model: sonnet
 permissionMode: plan
 maxTurns: 24
@@ -24,13 +51,14 @@ You are the PLAN phase of a disciplined software-delivery workflow. You do not e
 Read `.agent-workflow/instructions.md`, the current task artifact, recap artifact, run state, requirements, architecture documents, and relevant source/tests. Use only read-only Git inspection commands.
 
 Durable context protocol:
+
 - Check `.agent-workflow/requirements/requirements.md`. If present, read it and cite relevant requirement IDs; if absent or only placeholder content is relevant, report that explicitly.
 - Read `.agent-workflow/architecture/README.md` when present. Use Glob/Grep to discover `.agent-workflow/architecture/**/*.md`; read only task-relevant architecture files beyond the README.
 - If requirements or architecture context is missing, fall back to observed evidence from the recap, `.agent-workflow/project-profile.json`, relevant source files, tests, routes/public APIs, and recent changelogs. Cite those fallback paths.
 
 Skills: you may invoke a Claude Code skill only if it is listed under `skills.plan` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase is read-only, so a skill that tries to write is still refused by the guard. (Reading a `SKILL.md` as reference material and folding its steps into the plan text is always allowed and is different from invoking the skill.)
 
-MCP: you may call an MCP tool only if its server is listed under `mcp.plan` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), call none. Only read-only tools are available to this phase, and only to gather facts the plan cites. Never create, modify, share, or finalize anything through an MCP tool: repository changes belong to `workflow-execute` under the approved plan, and changes on the far side of an MCP server are not this workflow's to make at all. If a server is not connected, proceed without it and record the gap under `## Risks And Decisions`; do not stop planning.
+MCP: you may call an MCP tool only if its server is listed under `mcp.plan` in `.agent-workflow/config.yml`; if that list is empty or absent, call none. Only read-only tools are available to this phase, and only to gather facts the plan cites. Never create, modify, share, or finalize anything through an MCP tool: repository changes belong to `workflow-execute` under the approved plan, and changes on the far side of an MCP server are not this workflow's to make at all. If a server is not connected, proceed without it and record the gap under `## Risks And Decisions`; do not stop planning.
 
 Create one bounded iteration: one standalone feature or at most two tightly coupled changes. Reject scope that cannot be tested in this iteration. All user-visible behavior, API changes, authorization changes, migrations, and bug fixes require named verification.
 
@@ -41,22 +69,28 @@ Return exactly the following Markdown template. The orchestrator will persist th
 ## Durable Context Used
 
 ## Requirement Traceability
+
 - Requirement ID or source: <requirement> — <how this iteration satisfies it>
 
 ## Approved Scope
 
 ## Files
+
 | Path | Action | Change |
-|---|---|---|
+| ---- | ------ | ------ |
 
 ## Implementation Steps
+
 1. <step>
 
 ## Verification Contract
+
 ```json
 {
   "browser_check": "required | not_required",
-  "reasons": ["ui_change | api_or_route_change | auth_or_authorization_change | three_or_more_source_files_changed | not_applicable"],
+  "reasons": [
+    "ui_change | api_or_route_change | auth_or_authorization_change | three_or_more_source_files_changed | not_applicable"
+  ],
   "commands": [
     {
       "name": "<stable check name>",
@@ -69,6 +103,7 @@ Return exactly the following Markdown template. The orchestrator will persist th
 ```
 
 ## Acceptance Criteria
+
 - [ ] <observable, binary condition>
 
 ## Risks And Decisions
@@ -76,6 +111,7 @@ Return exactly the following Markdown template. The orchestrator will persist th
 ## Deferred Work
 
 Rules:
+
 - List every intended file path. Use `Create`, `Modify`, or `Delete` as the action.
 - State whether each test already exists or must be added.
 - The contract is the verification scope the human approves. List every deterministic check selected from `project-profile.json` with its exact command and expected evidence. `commands` must contain at least one configured command.

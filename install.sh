@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# install.sh — Install the Claude Code Disciplined Workflow into a repo.
+# install.sh — Install the Disciplined Workflow into a Claude Code/OpenCode repo.
 #
-# Fetches the workflow from GitHub and copies its machinery (.claude
-# agents/commands/hooks + .agent-workflow state) into a target repository,
+# Fetches the workflow from GitHub and copies the selected runtime adapter plus
+# shared .agent-workflow state into a target repository,
 # backing up replaced managed files in place as <file>.bak and SAFELY MERGING
 # the files that commonly already exist there
 # (.claude/settings.json, CLAUDE.md, .gitignore) instead of overwriting them.
@@ -14,9 +14,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash
 #
 # Or clone and run:
-#   ./install.sh [target-repo-dir] [--force] [--dry-run] [--ref <branch|tag>]
+#   ./install.sh [target-repo-dir] [--platform claude|opencode|both]
+#                [--force] [--dry-run] [--ref <branch|tag>]
 #
 #   target-repo-dir   Repo to install into (default: current directory).
+#   --platform        Runtime adapter to install (default: claude).
 #   --force           Refresh user-editable .agent-workflow files too.
 #   --dry-run         Print what would happen without changing anything.
 #   --ref <ref>       Branch or tag of the workflow to install (default: repo default).
@@ -27,11 +29,14 @@ REPO_URL="https://github.com/walesonn/claude-work-flow"
 REPO_SLUG="walesonn/claude-work-flow"
 MARKER_BEGIN="<!-- BEGIN claude-work-flow (managed by install.sh) -->"
 MARKER_END="<!-- END claude-work-flow (managed by install.sh) -->"
+OPENCODE_MARKER_BEGIN="<!-- BEGIN agent-work-flow for OpenCode (managed by install.sh) -->"
+OPENCODE_MARKER_END="<!-- END agent-work-flow for OpenCode (managed by install.sh) -->"
 
 FORCE=0
 DRY_RUN=0
 REF=""
 TARGET=""
+PLATFORM="claude"
 
 # ---- args -------------------------------------------------------------------
 while [ $# -gt 0 ]; do
@@ -40,9 +45,14 @@ while [ $# -gt 0 ]; do
       grep '^#' "$0" | sed 's/^# \{0,1\}//' | sed '1d'
       exit 0
       ;;
-    --force)   FORCE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --ref)     REF="${2:-}"; shift 2 ;;
+    --force)    FORCE=1; shift ;;
+    --dry-run)  DRY_RUN=1; shift ;;
+    --ref)
+      [ $# -ge 2 ] || { echo "Error: --ref requires a value" >&2; exit 2; }
+      REF="$2"; shift 2 ;;
+    --platform)
+      [ $# -ge 2 ] || { echo "Error: --platform requires a value" >&2; exit 2; }
+      PLATFORM="$2"; shift 2 ;;
     -*)
       echo "Unknown option: $1" >&2; exit 2 ;;
     *)
@@ -52,6 +62,15 @@ while [ $# -gt 0 ]; do
       shift ;;
   esac
 done
+
+case "$PLATFORM" in
+  claude)   WANT_CLAUDE=1; WANT_OPENCODE=0 ;;
+  opencode) WANT_CLAUDE=0; WANT_OPENCODE=1 ;;
+  both)     WANT_CLAUDE=1; WANT_OPENCODE=1 ;;
+  *)
+    echo "Error: --platform must be one of: claude, opencode, both (got: $PLATFORM)" >&2
+    exit 2 ;;
+esac
 
 # Default target is the current directory (natural for `curl ... | bash`).
 TARGET="${TARGET:-$PWD}"
@@ -75,6 +94,10 @@ if ! command -v python3 >/dev/null 2>&1; then
   echo "        and workflow-changes.py gate approval and change attribution.)" >&2
   echo "       Install python3 (3.8 or newer) and re-run this installer." >&2
   exit 1
+fi
+
+if [ "$WANT_OPENCODE" -eq 1 ] && ! command -v opencode >/dev/null 2>&1; then
+  echo "Warning: opencode was not found on PATH; files will be installed but runtime discovery cannot be checked." >&2
 fi
 
 # ---- fetch the workflow source from GitHub ---------------------------------
@@ -121,8 +144,16 @@ else
   fi
 fi
 
-if [ ! -d "$SOURCE_DIR/.claude/agents" ] || [ ! -d "$SOURCE_DIR/.agent-workflow" ]; then
+if [ ! -d "$SOURCE_DIR/.claude/hooks" ] || [ ! -d "$SOURCE_DIR/.agent-workflow" ]; then
   echo "Error: fetched source doesn't look like the workflow repo: $SOURCE_DIR" >&2
+  exit 1
+fi
+if [ "$WANT_CLAUDE" -eq 1 ] && { [ ! -d "$SOURCE_DIR/.claude/agents" ] || [ ! -d "$SOURCE_DIR/.claude/commands" ]; }; then
+  echo "Error: fetched source has no Claude Code adapter: $SOURCE_DIR" >&2
+  exit 1
+fi
+if [ "$WANT_OPENCODE" -eq 1 ] && [ ! -d "$SOURCE_DIR/.opencode" ]; then
+  echo "Error: fetched source has no OpenCode adapter: $SOURCE_DIR" >&2
   exit 1
 fi
 
@@ -131,9 +162,10 @@ if [ "$TARGET" = "$SOURCE_DIR" ]; then
   exit 1
 fi
 
-say "Installing Claude Disciplined Workflow"
+say "Installing Disciplined Workflow"
 say "  source: $SOURCE_DIR"
 say "  target: $TARGET"
+say "  platform: $PLATFORM"
 [ "$DRY_RUN" -eq 1 ] && say "  mode:   DRY RUN (no changes will be written)"
 say ""
 
@@ -182,23 +214,39 @@ copy_with_sidecar_backup() {
   fi
 }
 
-# ---- 1. copy the .claude machinery (agents / commands / hooks) --------------
-# These are the tool itself and are safe to overwrite on install/update.
-say "1. Copying .claude machinery (agents, commands, hooks)..."
-run "mkdir -p '$TARGET/.claude'"
-for sub in agents commands hooks; do
-  if [ -d "$SOURCE_DIR/.claude/$sub" ]; then
-    say "   .claude/$sub/"
-    ( cd "$SOURCE_DIR/.claude/$sub" && find . -type f -print0 ) | \
+# ---- 1. copy runtime adapters and shared hook machinery ---------------------
+# These are the tool itself and are safe to overwrite on install/update. Both
+# runtimes use the Python hook core; OpenCode reaches it through its JS plugin.
+say "1. Copying runtime machinery..."
+run "mkdir -p '$TARGET/.claude/hooks'"
+
+CLAUDE_SUBDIRS="hooks"
+[ "$WANT_CLAUDE" -eq 1 ] && CLAUDE_SUBDIRS="agents commands hooks"
+for sub in $CLAUDE_SUBDIRS; do
+  say "   .claude/$sub/"
+  ( cd "$SOURCE_DIR/.claude/$sub" && find . -type f ! -path '*/__pycache__/*' -print0 ) | \
+  while IFS= read -r -d '' f; do
+    rel="${f#./}"
+    copy_with_sidecar_backup \
+      "$SOURCE_DIR/.claude/$sub/$f" \
+      "$TARGET/.claude/$sub/$f" \
+      ".claude/$sub/$rel"
+  done
+done
+
+if [ "$WANT_OPENCODE" -eq 1 ]; then
+  for sub in agents commands plugins; do
+    say "   .opencode/$sub/"
+    ( cd "$SOURCE_DIR/.opencode/$sub" && find . -type f -print0 ) | \
     while IFS= read -r -d '' f; do
       rel="${f#./}"
       copy_with_sidecar_backup \
-        "$SOURCE_DIR/.claude/$sub/$f" \
-        "$TARGET/.claude/$sub/$f" \
-        ".claude/$sub/$rel"
+        "$SOURCE_DIR/.opencode/$sub/$f" \
+        "$TARGET/.opencode/$sub/$f" \
+        ".opencode/$sub/$rel"
     done
-  fi
-done
+  done
+fi
 # ensure hook scripts stay executable
 if [ "$DRY_RUN" -eq 0 ] && [ -d "$TARGET/.claude/hooks" ]; then
   chmod +x "$TARGET/.claude/hooks/"*.sh 2>/dev/null || true
@@ -354,53 +402,56 @@ if [ -f "$SRC_MONO" ] && [ ! -f "$DST_MONO" ]; then
 fi
 
 # ---- 4. merge .claude/settings.json ----------------------------------------
-say "4. Merging .claude/settings.json..."
-SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
-DST_SETTINGS="$TARGET/.claude/settings.json"
-if [ ! -f "$DST_SETTINGS" ]; then
-  run "cp '$SRC_SETTINGS' '$DST_SETTINGS'"
-  say "   no existing settings.json — copied ours"
-elif command -v jq >/dev/null 2>&1; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    say "  [dry-run] would deep-merge deny list + hooks via jq (backup: settings.json.bak)"
+if [ "$WANT_CLAUDE" -eq 1 ]; then
+  say "4. Merging .claude/settings.json..."
+  SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
+  DST_SETTINGS="$TARGET/.claude/settings.json"
+  if [ ! -f "$DST_SETTINGS" ]; then
+    run "cp '$SRC_SETTINGS' '$DST_SETTINGS'"
+    say "   no existing settings.json — copied ours"
+  elif command -v jq >/dev/null 2>&1; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      say "  [dry-run] would deep-merge deny list + hooks via jq (backup: settings.json.bak)"
+    else
+      cp "$DST_SETTINGS" "$DST_SETTINGS.bak"
+      tmp="$(mktemp)"
+      # Hook arrays are unioned, which alone would accumulate stale workflow
+      # entries every time a hook is renamed, re-quoted, or dropped — leaving the
+      # old and new command both firing. prune keeps only the workflow hooks this
+      # version actually ships ($shipped), while leaving any hook the user added
+      # for their own tooling untouched. Groups emptied by the prune are dropped;
+      # groups with no "hooks" key are left alone.
+      jq -s '
+        def prune($shipped):
+          map(if has("hooks")
+              then .hooks |= map(. as $h | select(
+                     ((($h.command // "") | test("\\.claude/hooks/workflow[-_]")) | not)
+                     or (($shipped | index($h.command // "")) != null)))
+              else . end)
+          | map(select(if has("hooks") then (.hooks | length) > 0 else true end));
+        .[0] as $t | .[1] as $s |
+        ($t * $s)
+        | .permissions.deny = (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique)
+        | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique
+            | prune([ $s.hooks.PreToolUse[]?.hooks[]?.command // empty ]))
+        | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique
+            | prune([ $s.hooks.PostToolUse[]?.hooks[]?.command // empty ]))
+      ' "$DST_SETTINGS.bak" "$SRC_SETTINGS" > "$tmp"
+      mv "$tmp" "$DST_SETTINGS"
+      say "   merged (deny + hooks unioned; backup at settings.json.bak)"
+    fi
   else
-    cp "$DST_SETTINGS" "$DST_SETTINGS.bak"
-    tmp="$(mktemp)"
-    # Hook arrays are unioned, which alone would accumulate stale workflow
-    # entries every time a hook is renamed, re-quoted, or dropped — leaving the
-    # old and new command both firing. prune keeps only the workflow hooks this
-    # version actually ships ($shipped), while leaving any hook the user added
-    # for their own tooling untouched. Groups emptied by the prune are dropped;
-    # groups with no "hooks" key are left alone.
-    jq -s '
-      def prune($shipped):
-        map(if has("hooks")
-            then .hooks |= map(. as $h | select(
-                   ((($h.command // "") | test("\\.claude/hooks/workflow[-_]")) | not)
-                   or (($shipped | index($h.command // "")) != null)))
-            else . end)
-        | map(select(if has("hooks") then (.hooks | length) > 0 else true end));
-      .[0] as $t | .[1] as $s |
-      ($t * $s)
-      | .permissions.deny = (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique)
-      | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique
-          | prune([ $s.hooks.PreToolUse[]?.hooks[]?.command // empty ]))
-      | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique
-          | prune([ $s.hooks.PostToolUse[]?.hooks[]?.command // empty ]))
-    ' "$DST_SETTINGS.bak" "$SRC_SETTINGS" > "$tmp"
-    mv "$tmp" "$DST_SETTINGS"
-    say "   merged (deny + hooks unioned; backup at settings.json.bak)"
+    run "cp '$SRC_SETTINGS' '$TARGET/.claude/settings.workflow.json'"
+    say "   jq not found — wrote .claude/settings.workflow.json instead."
+    say "   >> Manually merge its permissions.deny + hooks into settings.json."
   fi
-else
-  run "cp '$SRC_SETTINGS' '$TARGET/.claude/settings.workflow.json'"
-  say "   jq not found — wrote .claude/settings.workflow.json instead."
-  say "   >> Manually merge its permissions.deny + hooks into settings.json."
 fi
 
 # ---- 5. append workflow section to CLAUDE.md -------------------------------
-say "5. Updating CLAUDE.md..."
-DST_CLAUDE="$TARGET/CLAUDE.md"
-read -r -d '' CLAUDE_BLOCK <<EOF || true
+if [ "$WANT_CLAUDE" -eq 1 ]; then
+  say "5. Updating CLAUDE.md..."
+  DST_CLAUDE="$TARGET/CLAUDE.md"
+  read -r -d '' CLAUDE_BLOCK <<EOF || true
 $MARKER_BEGIN
 ## Disciplined Workflow
 
@@ -413,24 +464,57 @@ Phase agents and hooks live in \`.claude/\`. Durable task state lives in
 in any workflow phase.
 $MARKER_END
 EOF
-if [ -f "$DST_CLAUDE" ] && grep -qF "$MARKER_BEGIN" "$DST_CLAUDE"; then
-  say "   CLAUDE.md already contains the workflow section — skipping"
-elif [ "$DRY_RUN" -eq 1 ]; then
-  if [ -f "$DST_CLAUDE" ]; then
-    say "  [dry-run] would append workflow section to existing CLAUDE.md"
+  if [ -f "$DST_CLAUDE" ] && grep -qF "$MARKER_BEGIN" "$DST_CLAUDE"; then
+    say "   CLAUDE.md already contains the workflow section — skipping"
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    if [ -f "$DST_CLAUDE" ]; then
+      say "  [dry-run] would append workflow section to existing CLAUDE.md"
+    else
+      say "  [dry-run] would create CLAUDE.md with workflow section"
+    fi
   else
-    say "  [dry-run] would create CLAUDE.md with workflow section"
+    { [ -f "$DST_CLAUDE" ] && printf '\n'; printf '%s\n' "$CLAUDE_BLOCK"; } >> "$DST_CLAUDE"
+    say "   workflow section appended"
   fi
-else
-  { [ -f "$DST_CLAUDE" ] && printf '\n'; printf '%s\n' "$CLAUDE_BLOCK"; } >> "$DST_CLAUDE"
-  say "   workflow section appended"
+fi
+
+# ---- 5b. append workflow section to AGENTS.md ------------------------------
+if [ "$WANT_OPENCODE" -eq 1 ]; then
+  say "5b. Updating AGENTS.md..."
+  DST_AGENTS="$TARGET/AGENTS.md"
+  read -r -d '' OPENCODE_BLOCK <<EOF || true
+$OPENCODE_MARKER_BEGIN
+## Disciplined Workflow
+
+Use \`/workflow-init existing\` once before the workflow in a repository. Use
+\`/workflow-plan <task>\` to create an approval-ready plan. Implementation begins
+only through \`/workflow-execute <run-id>\` after explicit human approval.
+
+Phase agents, commands, and the OpenCode adapter live in \`.opencode/\`. Shared
+hook enforcement lives in \`.claude/hooks/\`. Durable task state lives in
+\`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before participating
+in any workflow phase.
+$OPENCODE_MARKER_END
+EOF
+  if [ -f "$DST_AGENTS" ] && grep -qF "$OPENCODE_MARKER_BEGIN" "$DST_AGENTS"; then
+    say "   AGENTS.md already contains the OpenCode workflow section — skipping"
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    if [ -f "$DST_AGENTS" ]; then
+      say "  [dry-run] would append OpenCode workflow section to existing AGENTS.md"
+    else
+      say "  [dry-run] would create AGENTS.md with OpenCode workflow section"
+    fi
+  else
+    { [ -f "$DST_AGENTS" ] && printf '\n'; printf '%s\n' "$OPENCODE_BLOCK"; } >> "$DST_AGENTS"
+    say "   OpenCode workflow section appended"
+  fi
 fi
 
 # ---- 6. append .gitignore lines --------------------------------------------
 say "6. Updating .gitignore..."
 DST_IGNORE="$TARGET/.gitignore"
 IGNORE_LINES=(
-  "# Claude workflow runtime state"
+  "# Agent workflow runtime state"
   ".agent-workflow/current-run"
   ".agent-workflow/runs/*"
   "!.agent-workflow/runs/README.md"
@@ -456,9 +540,17 @@ fi
 say ""
 say "Done."
 say "Next steps in the target repo:"
-say "  1. Restart Claude Code so it picks up .claude/agents and commands."
-say "  2. Run: /workflow-init existing"
-say "  3. Run: /workflow-plan \"your task\"  then review the generated plan."
+if [ "$WANT_CLAUDE" -eq 1 ]; then
+  say "  - Restart Claude Code so it picks up .claude/agents and commands."
+fi
+if [ "$WANT_OPENCODE" -eq 1 ]; then
+  say "  - Restart OpenCode so it picks up .opencode agents, commands, and plugin."
+  if command -v opencode >/dev/null 2>&1; then
+    say "  - Optional check: opencode debug agent workflow-plan"
+  fi
+fi
+say "  - Run: /workflow-init existing"
+say "  - Run: /workflow-plan \"your task\"  then review the generated plan."
 say ""
 say "Monorepo: install once inside each sub-project, then once at the monorepo"
 say "root and run /workflow-mono-init to orchestrate them from a parent workflow."

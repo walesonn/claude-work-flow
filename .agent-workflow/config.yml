@@ -20,8 +20,9 @@ verification:
   # .claude/skills/smoke-login/SKILL.md — start from
   # .agent-workflow/templates/smoke-login.SKILL.md. That file is committed: name
   # where credentials come from, never put a secret value in it.
-# Per-phase allowlist of Claude Code skills each phase may invoke.
-# A skill name is its directory under .claude/skills/<name>/SKILL.md.
+# Per-phase allowlist of agent skills each phase may invoke.
+# A skill name is its directory under .claude/skills/<name>/SKILL.md. That is
+# the canonical shared location and is discovered by both Claude Code and OpenCode.
 # Empty list = that phase may invoke NO skills (this is the default and preserves the
 # original behavior). Enforcement is soft: each phase agent obeys its own list; it is
 # not enforced by the guard hook.
@@ -44,17 +45,18 @@ skills:
 # Per-phase allowlist of MCP servers each phase may call. Read-only tools only: repository
 # changes must go through Edit/Write so the guard can check them against approved_files,
 # and the workflow never mutates anything on the far side of an MCP server.
-# Empty list = that phase calls no MCP server (this is the default and preserves the
-# original behavior). Enforcement here is soft, exactly like `skills` above: the hard gate
-# is each agent's `tools:` frontmatter, which ships with the workflow.
+# Empty list = that phase calls no MCP server. Enforcement here is soft, exactly like
+# `skills` above: the hard gate is each runtime adapter's phase-agent tool permissions,
+# which ship with the workflow.
 #
-# RECOMMENDATION: leave every list empty unless a phase genuinely needs a fact that lives
-# outside the repository. `plan` is the one phase where reading an external spec — a
-# claude-design project, say — measurably improves the artifact a human is about to
-# approve. `retest`'s Playwright access is built into that agent and needs no entry here.
+# This checkout opts both planning phases into Atlassian. Their agent definitions expose
+# only named Jira/Confluence read and search tools; every Atlassian mutation tool and every
+# unknown future tool remains denied. `retest`'s Playwright access is built into that agent
+# and needs no entry here.
 mcp:
   recap: []
-  plan: [] # e.g. [claude-design]
+  plan: [atlassian]
+  mono_plan: [atlassian]
   execute: []
   retest: []
   review: []
