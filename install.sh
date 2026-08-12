@@ -15,13 +15,24 @@
 #
 # Or clone and run:
 #   ./install.sh [target-repo-dir] [--platform claude|opencode|both]
-#                [--force] [--dry-run] [--ref <branch|tag>]
+#                [--global | --state-only] [--force] [--dry-run] [--ref <branch|tag>]
 #
 #   target-repo-dir   Repo to install into (default: current directory).
 #   --platform        Runtime adapter to install (default: claude).
+#   --global          Install the adapter ONCE at user level (~/.claude, honouring
+#                     CLAUDE_CONFIG_DIR) instead of into a repo. Writes no project
+#                     files at all. Cannot be combined with a target directory.
+#   --state-only      Install only the project half: .agent-workflow state, the
+#                     instruction-file section, and .gitignore entries. No adapter.
+#                     Use this per repo (and per monorepo child) alongside --global.
 #   --force           Refresh user-editable .agent-workflow files too.
 #   --dry-run         Print what would happen without changing anything.
 #   --ref <ref>       Branch or tag of the workflow to install (default: repo default).
+#
+# Monorepo with a global adapter:
+#   ./install.sh --global
+#   ./install.sh /repo/mono --state-only        # parent: also holds mono.yml
+#   ./install.sh /repo/mono/api --state-only    # each child: state only
 #
 set -euo pipefail
 
@@ -37,6 +48,8 @@ DRY_RUN=0
 REF=""
 TARGET=""
 PLATFORM="claude"
+GLOBAL=0
+STATE_ONLY=0
 
 # ---- args -------------------------------------------------------------------
 while [ $# -gt 0 ]; do
@@ -45,8 +58,10 @@ while [ $# -gt 0 ]; do
       grep '^#' "$0" | sed 's/^# \{0,1\}//' | sed '1d'
       exit 0
       ;;
-    --force)    FORCE=1; shift ;;
-    --dry-run)  DRY_RUN=1; shift ;;
+    --force)      FORCE=1; shift ;;
+    --dry-run)    DRY_RUN=1; shift ;;
+    --global)     GLOBAL=1; shift ;;
+    --state-only) STATE_ONLY=1; shift ;;
     --ref)
       [ $# -ge 2 ] || { echo "Error: --ref requires a value" >&2; exit 2; }
       REF="$2"; shift 2 ;;
@@ -72,6 +87,25 @@ case "$PLATFORM" in
     exit 2 ;;
 esac
 
+# The install splits cleanly in two halves, because the workflow's code and its
+# state already resolve independently: the hooks find their own module via
+# __file__ and the run state via CLAUDE_PROJECT_DIR. --global installs the code
+# half once for every repository; --state-only installs the state half per repo.
+if [ "$GLOBAL" -eq 1 ] && [ "$STATE_ONLY" -eq 1 ]; then
+  echo "Error: --global and --state-only are opposite halves of an install; pass at most one." >&2
+  exit 2
+fi
+if [ "$GLOBAL" -eq 1 ] && [ -n "$TARGET" ]; then
+  echo "Error: --global installs at user level and writes no project files, so it takes no target directory." >&2
+  echo "       Use '--state-only $TARGET' to install that repo's .agent-workflow state." >&2
+  exit 2
+fi
+
+WANT_ADAPTER=1
+WANT_STATE=1
+[ "$GLOBAL" -eq 1 ] && WANT_STATE=0
+[ "$STATE_ONLY" -eq 1 ] && WANT_ADAPTER=0
+
 # Default target is the current directory (natural for `curl ... | bash`).
 TARGET="${TARGET:-$PWD}"
 if [ ! -d "$TARGET" ]; then
@@ -79,6 +113,21 @@ if [ ! -d "$TARGET" ]; then
   exit 1
 fi
 TARGET="$(cd "$TARGET" && pwd)"
+
+# Adapter destinations. Under --global these are the user-level config dirs that
+# both runtimes already search for agents, commands, and settings; otherwise they
+# are the target repo's own adapter dirs, exactly as before.
+if [ "$GLOBAL" -eq 1 ]; then
+  CLAUDE_DEST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  OPENCODE_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+else
+  CLAUDE_DEST="$TARGET/.claude"
+  OPENCODE_DEST="$TARGET/.opencode"
+fi
+# Absolute hooks dir, baked into the global command files and settings.json so a
+# hook command never depends on the cwd or on CLAUDE_PROJECT_DIR — which points at
+# the project being worked on, never at the directory the adapter lives in.
+HOOKS_DIR="$CLAUDE_DEST/hooks"
 
 # ---- helpers ----------------------------------------------------------------
 say() { printf '%s\n' "$*"; }
@@ -116,7 +165,12 @@ else
 fi
 SOURCE_DIR=""
 TMP_DIR=""
-cleanup() { [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"; return 0; }
+STAGE_DIR=""
+cleanup() {
+  [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"
+  [ -n "$STAGE_DIR" ] && rm -rf "$STAGE_DIR"
+  return 0
+}
 trap cleanup EXIT
 
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/install.sh" ] && [ -d "$SCRIPT_DIR/.claude/agents" ] && [ -d "$SCRIPT_DIR/.agent-workflow" ] && [ -z "$REF" ]; then
@@ -157,14 +211,67 @@ if [ "$WANT_OPENCODE" -eq 1 ] && [ ! -d "$SOURCE_DIR/.opencode" ]; then
   exit 1
 fi
 
-if [ "$TARGET" = "$SOURCE_DIR" ]; then
+# Only meaningful when project files are being written. A --global install writes
+# nothing into the cwd, so running it from inside the workflow checkout is fine.
+if [ "$WANT_STATE" -eq 1 ] && [ "$TARGET" = "$SOURCE_DIR" ]; then
   echo "Error: target is the workflow source itself. Choose a different repo." >&2
   exit 1
 fi
 
+# ---- stage the adapter for a global install ---------------------------------
+# The shipped command files call the helper scripts as `python3 .claude/hooks/…`,
+# which resolves against the cwd — correct for a per-repo install, meaningless for
+# a user-level one. Rewrite those calls to the absolute hooks dir in a staging
+# copy rather than in place, so the source tree stays project-relative and the
+# copy step's `cmp -s` still reports "unchanged" on a re-install.
+ADAPTER_SRC="$SOURCE_DIR"
+if [ "$GLOBAL" -eq 1 ] && [ "$WANT_ADAPTER" -eq 1 ]; then
+  STAGE_DIR="$(mktemp -d)"
+  mkdir -p "$STAGE_DIR/.claude"
+  cp -R "$SOURCE_DIR/.claude/hooks" "$STAGE_DIR/.claude/hooks"
+  [ "$WANT_CLAUDE" -eq 1 ] && cp -R "$SOURCE_DIR/.claude/agents" "$SOURCE_DIR/.claude/commands" "$STAGE_DIR/.claude/"
+  [ "$WANT_OPENCODE" -eq 1 ] && cp -R "$SOURCE_DIR/.opencode" "$STAGE_DIR/.opencode"
+  REWRITTEN="$(STAGE_DIR="$STAGE_DIR" HOOKS_DIR="$HOOKS_DIR" python3 - <<'PY'
+import os
+from pathlib import Path
+
+stage = Path(os.environ["STAGE_DIR"])
+hooks_dir = os.environ["HOOKS_DIR"]
+# Only the hook helper calls move. `.claude/skills/` stays project-relative: a
+# smoke-test skill names one project's credential sources and belongs to it.
+needle = "python3 .claude/hooks/"
+replacement = f'python3 "{hooks_dir}/'
+count = 0
+for path in sorted(stage.rglob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    if needle not in text:
+        continue
+    out = []
+    for line in text.splitlines(keepends=True):
+        while needle in line:
+            head, _, tail = line.partition(needle)
+            script, sep, rest = tail.partition(" ")
+            line = f"{head}{replacement}{script}\"{sep}{rest}"
+        out.append(line)
+    path.write_text("".join(out), encoding="utf-8")
+    count += 1
+print(count)
+PY
+)"
+  say "Staged the global adapter: rewrote hook helper paths in $REWRITTEN command file(s)."
+  ADAPTER_SRC="$STAGE_DIR"
+fi
+
 say "Installing Disciplined Workflow"
 say "  source: $SOURCE_DIR"
-say "  target: $TARGET"
+if [ "$GLOBAL" -eq 1 ]; then
+  say "  target: $CLAUDE_DEST (user level; no project files written)"
+  [ "$WANT_OPENCODE" -eq 1 ] && say "          $OPENCODE_DEST"
+elif [ "$STATE_ONLY" -eq 1 ]; then
+  say "  target: $TARGET (.agent-workflow state only; no adapter)"
+else
+  say "  target: $TARGET"
+fi
 say "  platform: $PLATFORM"
 [ "$DRY_RUN" -eq 1 ] && say "  mode:   DRY RUN (no changes will be written)"
 say ""
@@ -217,39 +324,40 @@ copy_with_sidecar_backup() {
 # ---- 1. copy runtime adapters and shared hook machinery ---------------------
 # These are the tool itself and are safe to overwrite on install/update. Both
 # runtimes use the Python hook core; OpenCode reaches it through its JS plugin.
+if [ "$WANT_ADAPTER" -eq 1 ]; then
 say "1. Copying runtime machinery..."
-run "mkdir -p '$TARGET/.claude/hooks'"
+run "mkdir -p '$HOOKS_DIR'"
 
 CLAUDE_SUBDIRS="hooks"
 [ "$WANT_CLAUDE" -eq 1 ] && CLAUDE_SUBDIRS="agents commands hooks"
 for sub in $CLAUDE_SUBDIRS; do
-  say "   .claude/$sub/"
-  ( cd "$SOURCE_DIR/.claude/$sub" && find . -type f ! -path '*/__pycache__/*' -print0 ) | \
+  say "   $CLAUDE_DEST/$sub/"
+  ( cd "$ADAPTER_SRC/.claude/$sub" && find . -type f ! -path '*/__pycache__/*' -print0 ) | \
   while IFS= read -r -d '' f; do
     rel="${f#./}"
     copy_with_sidecar_backup \
-      "$SOURCE_DIR/.claude/$sub/$f" \
-      "$TARGET/.claude/$sub/$f" \
-      ".claude/$sub/$rel"
+      "$ADAPTER_SRC/.claude/$sub/$f" \
+      "$CLAUDE_DEST/$sub/$f" \
+      "$sub/$rel"
   done
 done
 
 if [ "$WANT_OPENCODE" -eq 1 ]; then
   for sub in agents commands plugins; do
-    say "   .opencode/$sub/"
-    ( cd "$SOURCE_DIR/.opencode/$sub" && find . -type f -print0 ) | \
+    say "   $OPENCODE_DEST/$sub/"
+    ( cd "$ADAPTER_SRC/.opencode/$sub" && find . -type f -print0 ) | \
     while IFS= read -r -d '' f; do
       rel="${f#./}"
       copy_with_sidecar_backup \
-        "$SOURCE_DIR/.opencode/$sub/$f" \
-        "$TARGET/.opencode/$sub/$f" \
-        ".opencode/$sub/$rel"
+        "$ADAPTER_SRC/.opencode/$sub/$f" \
+        "$OPENCODE_DEST/$sub/$f" \
+        "$sub/$rel"
     done
   done
 fi
 # ensure hook scripts stay executable
-if [ "$DRY_RUN" -eq 0 ] && [ -d "$TARGET/.claude/hooks" ]; then
-  chmod +x "$TARGET/.claude/hooks/"*.sh 2>/dev/null || true
+if [ "$DRY_RUN" -eq 0 ] && [ -d "$HOOKS_DIR" ]; then
+  chmod +x "$HOOKS_DIR/"*.sh 2>/dev/null || true
 fi
 
 # ---- 1b. drop hook files this version replaced ------------------------------
@@ -260,12 +368,14 @@ fi
 # The merge prunes those entries; this removes the files they pointed at.
 OBSOLETE_HOOKS="workflow-audit.sh workflow-scope.sh"
 for stale in $OBSOLETE_HOOKS; do
-  if [ -e "$TARGET/.claude/hooks/$stale" ]; then
-    run "rm -f '$TARGET/.claude/hooks/$stale'"
-    say "   .claude/hooks/$stale -> removed (superseded by the Python hook)"
+  if [ -e "$HOOKS_DIR/$stale" ]; then
+    run "rm -f '$HOOKS_DIR/$stale'"
+    say "   hooks/$stale -> removed (superseded by the Python hook)"
   fi
 done
+fi  # WANT_ADAPTER
 
+if [ "$WANT_STATE" -eq 1 ]; then
 # ---- 2. copy .agent-workflow state -----------------------------------------
 # User-editable files (config.yml, requirements, instructions) are preserved
 # unless --force is given. Machinery files are copied when absent.
@@ -400,12 +510,49 @@ if [ -f "$SRC_MONO" ] && [ ! -f "$DST_MONO" ]; then
   run "cp '$SRC_MONO' '$DST_MONO'"
   say "3b. mono.yml -> added (monorepo parent registry template)"
 fi
+fi  # WANT_STATE
 
-# ---- 4. merge .claude/settings.json ----------------------------------------
-if [ "$WANT_CLAUDE" -eq 1 ]; then
-  say "4. Merging .claude/settings.json..."
+# ---- 4. merge settings.json ------------------------------------------------
+if [ "$WANT_CLAUDE" -eq 1 ] && [ "$WANT_ADAPTER" -eq 1 ]; then
+  say "4. Merging settings.json..."
   SRC_SETTINGS="$SOURCE_DIR/.claude/settings.json"
-  DST_SETTINGS="$TARGET/.claude/settings.json"
+  DST_SETTINGS="$CLAUDE_DEST/settings.json"
+
+  # A user-level settings.json applies to every project, so it carries the hooks
+  # and nothing else. permissions.deny cannot be conditioned on whether a project
+  # is workflow-initialized, and a machine-wide `Bash(git push *)` deny is not what
+  # installing a workflow asks for. The guard covers the same ground and does know:
+  # its destructive-command and protected-path rules are always on inside an
+  # initialized project and stand down everywhere else.
+  if [ "$GLOBAL" -eq 1 ]; then
+    GLOBAL_SETTINGS="$STAGE_DIR/settings.global.json"
+    SRC_SETTINGS_IN="$SRC_SETTINGS" OUT="$GLOBAL_SETTINGS" HOOKS_DIR="$HOOKS_DIR" python3 - <<'PY'
+import json
+import os
+
+with open(os.environ["SRC_SETTINGS_IN"], encoding="utf-8") as handle:
+    shipped = json.load(handle)
+
+hooks_dir = os.environ["HOOKS_DIR"]
+# Matchers, timeouts, and the async flag are taken from the shipped file so the
+# two install shapes cannot drift; only the interpolated path changes.
+groups = {}
+for event, entries in (shipped.get("hooks") or {}).items():
+    for group in entries:
+        for hook in group.get("hooks") or []:
+            command = hook.get("command") or ""
+            hook["command"] = command.replace("${CLAUDE_PROJECT_DIR}/.claude/hooks", hooks_dir)
+    groups[event] = entries
+
+payload = {"$schema": shipped.get("$schema"), "hooks": groups}
+payload = {key: value for key, value in payload.items() if value is not None}
+with open(os.environ["OUT"], "w", encoding="utf-8") as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write("\n")
+PY
+    SRC_SETTINGS="$GLOBAL_SETTINGS"
+    say "   hooks-only settings generated for user level (no permissions.deny)"
+  fi
   if [ ! -f "$DST_SETTINGS" ]; then
     run "cp '$SRC_SETTINGS' '$DST_SETTINGS'"
     say "   no existing settings.json — copied ours"
@@ -431,7 +578,11 @@ if [ "$WANT_CLAUDE" -eq 1 ]; then
           | map(select(if has("hooks") then (.hooks | length) > 0 else true end));
         .[0] as $t | .[1] as $s |
         ($t * $s)
-        | .permissions.deny = (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique)
+        # Guarded so a settings file with no deny list on either side does not
+        # gain an empty one — the user-level install ships hooks only, and an
+        # unguarded assignment made every re-install rewrite the file.
+        | (( ($t.permissions.deny // []) + ($s.permissions.deny // []) ) | unique) as $deny
+        | (if ($deny | length) > 0 then .permissions.deny = $deny else . end)
         | .hooks.PreToolUse  = (( ($t.hooks.PreToolUse  // []) + ($s.hooks.PreToolUse  // []) ) | unique
             | prune([ $s.hooks.PreToolUse[]?.hooks[]?.command // empty ]))
         | .hooks.PostToolUse = (( ($t.hooks.PostToolUse // []) + ($s.hooks.PostToolUse // []) ) | unique
@@ -441,14 +592,14 @@ if [ "$WANT_CLAUDE" -eq 1 ]; then
       say "   merged (deny + hooks unioned; backup at settings.json.bak)"
     fi
   else
-    run "cp '$SRC_SETTINGS' '$TARGET/.claude/settings.workflow.json'"
-    say "   jq not found — wrote .claude/settings.workflow.json instead."
-    say "   >> Manually merge its permissions.deny + hooks into settings.json."
+    run "cp '$SRC_SETTINGS' '$CLAUDE_DEST/settings.workflow.json'"
+    say "   jq not found — wrote $CLAUDE_DEST/settings.workflow.json instead."
+    say "   >> Manually merge its hooks (and permissions.deny, if present) into settings.json."
   fi
 fi
 
 # ---- 5. append workflow section to CLAUDE.md -------------------------------
-if [ "$WANT_CLAUDE" -eq 1 ]; then
+if [ "$WANT_CLAUDE" -eq 1 ] && [ "$WANT_STATE" -eq 1 ]; then
   say "5. Updating CLAUDE.md..."
   DST_CLAUDE="$TARGET/CLAUDE.md"
   read -r -d '' CLAUDE_BLOCK <<EOF || true
@@ -459,7 +610,8 @@ Use \`/workflow-init existing\` once before the workflow in a repository. Use
 \`/workflow-plan <task>\` to create an approval-ready plan. Implementation begins
 only through \`/workflow-execute <run-id>\` after explicit human approval.
 
-Phase agents and hooks live in \`.claude/\`. Durable task state lives in
+Phase agents and hooks come from the Claude Code install — either this repo's
+\`.claude/\` or the user-level one. Durable task state always lives in this repo's
 \`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before participating
 in any workflow phase.
 $MARKER_END
@@ -479,7 +631,7 @@ EOF
 fi
 
 # ---- 5b. append workflow section to AGENTS.md ------------------------------
-if [ "$WANT_OPENCODE" -eq 1 ]; then
+if [ "$WANT_OPENCODE" -eq 1 ] && [ "$WANT_STATE" -eq 1 ]; then
   say "5b. Updating AGENTS.md..."
   DST_AGENTS="$TARGET/AGENTS.md"
   read -r -d '' OPENCODE_BLOCK <<EOF || true
@@ -490,10 +642,11 @@ Use \`/workflow-init existing\` once before the workflow in a repository. Use
 \`/workflow-plan <task>\` to create an approval-ready plan. Implementation begins
 only through \`/workflow-execute <run-id>\` after explicit human approval.
 
-Phase agents, commands, and the OpenCode adapter live in \`.opencode/\`. Shared
-hook enforcement lives in \`.claude/hooks/\`. Durable task state lives in
-\`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before participating
-in any workflow phase.
+Phase agents, commands, and the OpenCode adapter come from the OpenCode install —
+either this repo's \`.opencode/\` or the user-level one — and shared hook
+enforcement from its \`.claude/hooks/\`. Durable task state always lives in this
+repo's \`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before
+participating in any workflow phase.
 $OPENCODE_MARKER_END
 EOF
   if [ -f "$DST_AGENTS" ] && grep -qF "$OPENCODE_MARKER_BEGIN" "$DST_AGENTS"; then
@@ -511,6 +664,7 @@ EOF
 fi
 
 # ---- 6. append .gitignore lines --------------------------------------------
+if [ "$WANT_STATE" -eq 1 ]; then
 say "6. Updating .gitignore..."
 DST_IGNORE="$TARGET/.gitignore"
 IGNORE_LINES=(
@@ -535,22 +689,51 @@ if [ "$DRY_RUN" -eq 0 ] && ! { [ -f "$DST_IGNORE" ] && grep -qF "__pycache__" "$
   { [ -f "$DST_IGNORE" ] && printf '\n'; printf '%s\n' "# Python hook bytecode" "__pycache__/"; } >> "$DST_IGNORE"
   say "   __pycache__/ entry appended"
 fi
+fi  # WANT_STATE
 
 # ---- done -------------------------------------------------------------------
 say ""
 say "Done."
-say "Next steps in the target repo:"
-if [ "$WANT_CLAUDE" -eq 1 ]; then
-  say "  - Restart Claude Code so it picks up .claude/agents and commands."
-fi
-if [ "$WANT_OPENCODE" -eq 1 ]; then
-  say "  - Restart OpenCode so it picks up .opencode agents, commands, and plugin."
-  if command -v opencode >/dev/null 2>&1; then
-    say "  - Optional check: opencode debug agent workflow-plan"
+if [ "$GLOBAL" -eq 1 ]; then
+  say "The adapter is installed for every project on this machine. The hooks stand"
+  say "down in any directory without an .agent-workflow/, so uninitialized"
+  say "repositories are unaffected."
+  say ""
+  say "Next steps:"
+  if [ "$WANT_CLAUDE" -eq 1 ]; then
+    say "  - Restart Claude Code so it picks up the user-level agents and commands."
   fi
+  if [ "$WANT_OPENCODE" -eq 1 ]; then
+    say "  - Restart OpenCode so it picks up the user-level agents, commands, and plugin."
+    if command -v opencode >/dev/null 2>&1; then
+      say "  - Optional check: opencode debug agent workflow-plan"
+    fi
+  fi
+  say "  - Per repo:  $0 /path/to/repo --state-only"
+  say "  - Then run:  /workflow-init existing"
+  say ""
+  say "If a repo also has its own .claude/ install, both levels' hooks fire. The"
+  say "guard reaches the same verdict either way, but every tool event is audited"
+  say "twice; remove the repo-local .claude/hooks and settings.json hook entries."
+else
+  say "Next steps in the target repo:"
+  if [ "$WANT_ADAPTER" -eq 1 ] && [ "$WANT_CLAUDE" -eq 1 ]; then
+    say "  - Restart Claude Code so it picks up .claude/agents and commands."
+  fi
+  if [ "$WANT_ADAPTER" -eq 1 ] && [ "$WANT_OPENCODE" -eq 1 ]; then
+    say "  - Restart OpenCode so it picks up .opencode agents, commands, and plugin."
+    if command -v opencode >/dev/null 2>&1; then
+      say "  - Optional check: opencode debug agent workflow-plan"
+    fi
+  fi
+  if [ "$STATE_ONLY" -eq 1 ]; then
+    say "  - This repo has state only. The adapter must come from a --global install."
+  fi
+  say "  - Run: /workflow-init existing"
+  say "  - Run: /workflow-plan \"your task\"  then review the generated plan."
 fi
-say "  - Run: /workflow-init existing"
-say "  - Run: /workflow-plan \"your task\"  then review the generated plan."
 say ""
-say "Monorepo: install once inside each sub-project, then once at the monorepo"
-say "root and run /workflow-mono-init to orchestrate them from a parent workflow."
+say "Monorepo: the parent root and every child need their own .agent-workflow state."
+say "  Recommended:  $0 --global   then  $0 <dir> --state-only  per project."
+say "  Per-repo:     $0 <child>    for each child, then once at the monorepo root."
+say "Either way, run /workflow-mono-init at the root to register the children."

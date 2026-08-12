@@ -10,7 +10,40 @@ The runtime adapters live in `.claude/` and `.opencode/`. Durable task state,
 requirements, architecture notes, verification contracts, and reports are shared
 under `.agent-workflow/`.
 
-## Install into another project
+## Install once for every project (recommended)
+
+The workflow's code and its state resolve independently, so the adapter can be
+installed once at user level and each repository only needs its own
+`.agent-workflow/` state:
+
+```bash
+./install.sh --global                    # ~/.claude (honours CLAUDE_CONFIG_DIR)
+./install.sh /path/to/repo --state-only  # per repo — no .claude/ written
+```
+
+`--global` writes no project files, and `--state-only` writes no adapter. The
+hooks stand down entirely in any directory without an `.agent-workflow/`, so a
+user-level install is visible to every repository on the machine but governs only
+the initialized ones. The user-level `settings.json` carries the hooks only: a
+`permissions.deny` list cannot be scoped to workflow projects, and the guard's
+own always-on rules already cover destructive commands and protected paths —
+for reads as well as writes.
+
+This is the recommended shape for a monorepo, where the per-child adapter is dead
+weight: a child's own hooks are inert during a parent session anyway.
+
+```text
+~/.claude/{agents,commands,hooks}/   installed once
+monorepo/.agent-workflow/            parent state + mono.yml
+monorepo/api/.agent-workflow/        child state only
+monorepo/web/.agent-workflow/        child state only
+```
+
+If a repository has both a local `.claude/` install and a user-level one, both
+levels' hooks fire: the guard reaches the same verdict, but every tool event is
+audited twice. Remove the repo-local copy.
+
+## Install into a single project
 
 Run this inside the repository that should receive the workflow. Claude Code
 remains the default for backward compatibility:
@@ -34,9 +67,10 @@ From a local checkout:
 ./install.sh /path/to/repo --platform both --dry-run
 ```
 
-The installer accepts `--platform claude|opencode|both`, `--force`, `--dry-run`,
-and `--ref <branch|tag>`. It safely refreshes managed adapter files and shared
-hook scripts while preserving project-owned workflow configuration and context.
+The installer accepts `--platform claude|opencode|both`, `--global`,
+`--state-only`, `--force`, `--dry-run`, and `--ref <branch|tag>`. It safely
+refreshes managed adapter files and shared hook scripts while preserving
+project-owned workflow configuration and context.
 
 - Replaced managed files are backed up beside the original as `<file>.bak`.
 - `.claude/settings.json` is merged only when the Claude adapter is selected.
@@ -81,7 +115,10 @@ rejects the whole patch when any path is outside the approved scope.
 Only one workflow run may be active from a repository root at a time. In
 monorepos, parent orchestration executes children sequentially through one
 `active_child`; it does not provide child-scoped or file-scoped concurrent
-locking.
+locking. Because a child's `current-run` marker cannot see a run above it,
+`/workflow-plan`, `/workflow-execute`, and `/workflow-resume` also check the
+enclosing directories and refuse to start while an ancestor repository is
+mid-run.
 
 ## Runtime layout
 
@@ -89,11 +126,17 @@ locking.
 .agent-workflow/       shared state, configuration, schemas, and durable context
 .claude/agents/        Claude Code phase agents
 .claude/commands/      Claude Code slash commands
-.claude/hooks/         shared Python guard, audit, and verification machinery
+.claude/hooks/         shared Python guard, audit, verification, and lock machinery
 .opencode/agents/      OpenCode phase agents
 .opencode/commands/    OpenCode slash commands
 .opencode/plugins/     OpenCode event adapter and Playwright configuration
 ```
+
+Under a `--global` install the three adapter directories move to
+`~/.claude/{agents,commands,hooks}` and `~/.config/opencode/`, and
+`.agent-workflow/` stays in every project. Nothing else changes: the hooks find
+their own module relative to themselves and their run state relative to the
+project.
 
 The canonical shared skill location is `.claude/skills/<name>/SKILL.md`, which
 both Claude Code and OpenCode discover. The committed smoke-login skill contains

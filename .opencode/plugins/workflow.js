@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process"
+import { existsSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, join } from "node:path"
 
 const AUDITED_TOOLS = new Set(["bash", "edit", "write", "apply_patch"])
@@ -7,6 +9,23 @@ const MAX_OUTPUT_BYTES = 1024 * 1024
 
 function unique(items) {
   return [...new Set(items)]
+}
+
+/** Locate a Python hook, preferring the project's own copy over the global one.
+ *
+ * The hooks may be installed per repository or once at user level. Either way
+ * they read their run state from CLAUDE_PROJECT_DIR, so only the script's own
+ * location varies. A missing project copy is the normal case for a global
+ * install, not an error — but if neither exists, return the project path so the
+ * spawn failure names the location an install would have used.
+ */
+export function resolveHook(directory, script) {
+  const projectHook = join(directory, ".claude", "hooks", script)
+  if (existsSync(projectHook)) return projectHook
+
+  const globalHooks = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
+  const globalHook = join(globalHooks, "hooks", script)
+  return existsSync(globalHook) ? globalHook : projectHook
 }
 
 /** Extract every path affected by an OpenCode apply_patch call. */
@@ -115,7 +134,7 @@ function runHook(script, event, directory) {
 }
 
 async function enforce(event, directory) {
-  const script = join(directory, ".claude", "hooks", "workflow-guard.py")
+  const script = resolveHook(directory, "workflow-guard.py")
   const { stdout } = await runHook(script, event, directory)
   if (!stdout.trim()) return
 
@@ -133,7 +152,7 @@ async function enforce(event, directory) {
 }
 
 async function audit(event, directory) {
-  const script = join(directory, ".claude", "hooks", "workflow-audit.py")
+  const script = resolveHook(directory, "workflow-audit.py")
   await runHook(script, event, directory)
 }
 

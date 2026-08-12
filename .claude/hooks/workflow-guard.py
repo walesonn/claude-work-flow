@@ -7,7 +7,11 @@ PreToolUse deny decision. One process, one JSON parse — this replaces the form
 short-lived interpreters per tool call and re-parsed the same event in each.
 
 Rules, in order:
-  1. protected_paths are never writable, whatever the phase or run state.
+  0. A project with no `.agent-workflow/` is not a workflow project, so every
+     rule below stands down. This matters for a user-level install, which sees
+     every repository on the machine rather than only the initialized ones.
+  1. protected_paths are never readable or writable, whatever the phase or run
+     state.
   2. Destructive, remote, or unreviewed shell commands are always blocked.
   3. Otherwise the resolved run state decides (see workflow_scope.py):
      - inactive   -> allow; no run governs this call
@@ -90,17 +94,29 @@ def check(event):
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     scope = workflow_scope.resolve(project_dir)
 
+    # 0. Not a workflow project. Every rule below, including the always-on ones,
+    #    belongs to initialized projects only.
+    if scope.mode == workflow_scope.DISABLED:
+        return
+
     is_write = tool_name in WRITE_TOOLS
-    path_value = tool_input.get("file_path") if is_write else ""
+    is_read = tool_name == "Read"
+    path_value = tool_input.get("file_path") if is_write or is_read else ""
     path_value = path_value if isinstance(path_value, str) else ""
 
-    # 1. Protected paths. In a monorepo, scope_root points at the active child,
-    #    so that child's own config.yml governs its protected paths.
-    if is_write and workflow_scope.is_protected(scope.scope_root, path_value):
+    # 1. Protected paths, for reads as well as writes: these files hold secrets,
+    #    so the workflow must not copy their contents into a transcript either.
+    #    In a monorepo, scope_root points at the active child, so that child's
+    #    own config.yml governs its protected paths.
+    if (is_write or is_read) and workflow_scope.is_protected(scope.scope_root, path_value):
         deny(
             "This path matches protected_paths in .agent-workflow/config.yml and "
-            "may not be modified by the workflow."
+            "may not be read or modified by the workflow."
         )
+
+    # A read that is not protected is never subject to the write rules below.
+    if is_read:
+        return
 
     # 2. Shell commands. Bash is never subject to the write rules below.
     if tool_name == "Bash":

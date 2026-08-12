@@ -110,6 +110,92 @@ class WorkflowGuardIntegrationTests(unittest.TestCase):
         destructive = self.call("Bash", {"command": "git push origin main"})
         self.assert_denied(destructive, "destructive")
 
+    def test_protected_paths_are_not_readable(self):
+        self.write_state(phase="execute", approved_files=["src/app.js"])
+        for path in (".env", "sub/.env", ".env.production", "secrets/token.json"):
+            with self.subTest(path=path):
+                self.assert_denied(
+                    self.call("Read", {"file_path": path}), "protected_paths"
+                )
+
+        allowed = self.call("Read", {"file_path": "src/app.js"})
+        self.assertEqual(allowed.returncode, 0)
+        self.assertEqual(allowed.stdout, "")
+
+    def test_uninitialized_project_is_left_alone(self):
+        """A user-level install sees every repository, not only workflow ones."""
+        with tempfile.TemporaryDirectory() as plain:
+            env = dict(os.environ)
+            env["CLAUDE_PROJECT_DIR"] = plain
+
+            def call(tool_name, tool_input):
+                return subprocess.run(
+                    ["python3", str(GUARD)],
+                    input=json.dumps(
+                        {"tool_name": tool_name, "tool_input": tool_input}
+                    ),
+                    text=True,
+                    capture_output=True,
+                    cwd=plain,
+                    env=env,
+                    check=False,
+                )
+
+            for tool_name, tool_input in (
+                ("Bash", {"command": "git commit -m 'unrelated repository'"}),
+                ("Write", {"file_path": "src/app.js"}),
+                ("Write", {"file_path": ".env"}),
+                ("Read", {"file_path": ".env"}),
+            ):
+                with self.subTest(tool=tool_name, input=tool_input):
+                    result = call(tool_name, tool_input)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+
+    def test_initialized_project_between_runs_keeps_the_always_on_rules(self):
+        """`.agent-workflow/` present but no run: DISABLED must not swallow this."""
+        (self.project / ".agent-workflow" / "current-run").write_text("")
+        self.assert_denied(
+            self.call("Bash", {"command": "git push origin main"}), "destructive"
+        )
+        self.assert_denied(self.call("Write", {"file_path": ".env"}), "protected_paths")
+        allowed = self.call("Write", {"file_path": "src/app.js"})
+        self.assertEqual(allowed.stdout, "")
+
+    def test_guard_resolves_state_when_installed_outside_the_project(self):
+        """The global install case: hook code and project state live apart."""
+        self.write_state(phase="execute", approved_files=["src/approved.js"])
+        with tempfile.TemporaryDirectory() as hooks_home:
+            hooks = Path(hooks_home) / "hooks"
+            hooks.mkdir()
+            for name in ("workflow-guard.py", "workflow_scope.py"):
+                (hooks / name).write_bytes((GUARD.parent / name).read_bytes())
+
+            env = dict(os.environ)
+            env["CLAUDE_PROJECT_DIR"] = str(self.project)
+            # Deliberately not cwd=self.project: only CLAUDE_PROJECT_DIR should
+            # decide which project's state governs the call.
+            def call(tool_input):
+                return subprocess.run(
+                    ["python3", str(hooks / "workflow-guard.py")],
+                    input=json.dumps(
+                        {"tool_name": "Write", "tool_input": tool_input}
+                    ),
+                    text=True,
+                    capture_output=True,
+                    cwd=hooks_home,
+                    env=env,
+                    check=False,
+                )
+
+            allowed = call({"file_path": "src/approved.js"})
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(allowed.stdout, "")
+            self.assert_denied(
+                call({"file_path": "src/surprise.js"}),
+                "outside the human-approved plan",
+            )
+
     def test_monorepo_guard_uses_the_active_child_scope(self):
         child_run = self.project / "api" / ".agent-workflow" / "runs" / "child-1"
         child_run.mkdir(parents=True)

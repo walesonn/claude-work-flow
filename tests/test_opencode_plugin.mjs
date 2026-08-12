@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 
 import {
   WorkflowPlugin,
   normalizeGuardEvents,
   patchPaths,
+  resolveHook,
 } from "../.opencode/plugins/workflow.js"
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
@@ -69,6 +73,38 @@ test("normalizeGuardEvents fails closed for malformed write calls and patches", 
 test("normalizeGuardEvents ignores tools that do not mutate repository files", () => {
   assert.deepEqual(normalizeGuardEvents("read", { filePath: "README.md" }), [])
   assert.deepEqual(normalizeGuardEvents("playwright_browser_type", { text: "secret" }), [])
+})
+
+test("resolveHook prefers the project hooks and falls back to the global install", () => {
+  const previous = process.env.CLAUDE_CONFIG_DIR
+  const sandbox = mkdtempSync(join(tmpdir(), "workflow-hooks-"))
+  const config = join(sandbox, "config")
+  const project = join(sandbox, "project")
+  mkdirSync(join(config, "hooks"), { recursive: true })
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(config, "hooks", "workflow-guard.py"), "")
+  process.env.CLAUDE_CONFIG_DIR = config
+
+  try {
+    // A project copy always wins, so a repo-local install keeps working.
+    assert.equal(
+      resolveHook(ROOT, "workflow-guard.py"),
+      join(ROOT, ".claude", "hooks", "workflow-guard.py"),
+    )
+    // No project copy is the normal case for a user-level install.
+    assert.equal(
+      resolveHook(project, "workflow-guard.py"),
+      join(config, "hooks", "workflow-guard.py"),
+    )
+    // Neither present: name the project path so the failure is actionable.
+    assert.equal(
+      resolveHook(project, "workflow-audit.py"),
+      join(project, ".claude", "hooks", "workflow-audit.py"),
+    )
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = previous
+  }
 })
 
 test("plugin config preserves a user Playwright server and keeps its tools globally denied", async () => {

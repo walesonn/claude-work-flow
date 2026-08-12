@@ -30,6 +30,72 @@ the missing `.agent-workflow/` scaffolding and writes `project-profile.json` fro
 observed facts. It never overwrites your existing requirements, architecture, profile,
 or user files without approval (`.claude/commands/workflow-init.md`).
 
+### Do I have to install this in every repository?
+
+No. The workflow has two halves that resolve independently, so the code can be installed
+once and shared:
+
+```bash
+./install.sh --global                    # ~/.claude — honours CLAUDE_CONFIG_DIR
+./install.sh /path/to/repo --state-only  # per repo — writes no .claude/
+```
+
+`--global` writes phase agents, commands, hooks, and a hooks-only `settings.json` at user
+level and touches no project files. `--state-only` writes only `.agent-workflow/`, the
+`CLAUDE.md` section, and the `.gitignore` entries. The full per-repo install still works
+exactly as before and remains the default.
+
+Installing globally does not police your other repositories. The guard resolves
+`.agent-workflow/` from the project directory, and a project without one is not a workflow
+project: the hook returns immediately, including its always-on protected-path and
+destructive-command rules. That is also why the user-level `settings.json` carries no
+`permissions.deny` list — a `deny` entry applies to every project unconditionally, while
+the guard's equivalent rules know which projects are initialized.
+
+### How do I install this in a monorepo?
+
+Each child project needs its **own `.agent-workflow/` state** — its profile, config, runs,
+and changelog all live under the child directory, and the parent only registers the
+children in `mono.yml`. The runtime adapter does *not* need duplicating, because a child's
+own hooks are inert during a parent session (all enforcement comes from the root guard via
+`active_child`). So:
+
+```bash
+./install.sh --global
+./install.sh /repo/mono     --state-only    # parent root: also gets mono.yml
+./install.sh /repo/mono/api --state-only    # each child
+./install.sh /repo/mono/web --state-only
+# then, from the monorepo root:
+/workflow-mono-init existing
+```
+
+`/workflow-mono-init` discovers children by looking for `.agent-workflow/project-profile.json`
+in the subdirectories, including one level down through container dirs like `packages/`.
+Anything deeper, or oddly placed, has to be added to `mono.yml` by hand — the `path` field
+accepts any nested path relative to the root.
+
+The pre-existing shape — a full install in each child plus one at the root — still works.
+Just don't run both shapes in one repository: two levels of hooks means every tool event is
+audited twice.
+
+### Can I run the workflow from inside one monorepo child?
+
+Yes. Start the session in the child directory and use the ordinary commands: the child has
+its own `.agent-workflow/`, so `/workflow-plan` and `/workflow-execute` resolve everything
+against that child, and the guard enforces its `approved_files` relative to it.
+
+One thing is checked for you. `.agent-workflow/current-run` is a mutex only inside the
+directory that holds it, so a child session cannot see that the monorepo root is already
+mid-run over that same child — both runs would be separately approved and separately
+enforced against the same files. `/workflow-plan`, `/workflow-execute`, and
+`/workflow-resume` therefore also check the enclosing directories and refuse to start while
+an ancestor repository has a non-complete run. If you hit that refusal, continue the parent
+run from the root instead.
+
+Recap and Plan also fall back to the monorepo root's `requirements/` and `architecture/`
+when the child has none of its own, so shared durable context is still used when you work
+from inside a child.
+
 ### What's the difference between `new` and `existing` init mode?
 
 - **`existing`** inspects your manifests, lockfiles, CI, test locations, and Git state,
@@ -216,10 +282,12 @@ actively **deny**, not merely discourage:
 - **Writes at all** during any phase that is not execute or changelog — recap, plan,
   approval, retest, review, and `repair` — as well as any phase the guard does not
   recognize. Only run artifacts under `.agent-workflow/runs/` may be written.
-- Reading secrets: `.env`, `.env.*`, `**/secrets/**` are denied.
-- Editing paths matched by `protected_paths` from `config.yml` — a configurable list of
-  globs enforced by the guard for Claude file-edit tools, shipping with `.env`,
-  `.env.prod*`, and `secrets/**` protected by default.
+- Reading **or** editing paths matched by `protected_paths` from `config.yml` — a
+  configurable list of globs enforced by the guard for Claude file tools, shipping with
+  `.env`, `**/.env`, `.env.prod*`, and `secrets/**` protected by default. A per-project
+  install also denies `Read(.env)` through `settings.json` permissions; the guard rule is
+  what carries that protection under a user-level install, and it additionally honours each
+  project's own `protected_paths`.
 
 The guard **fails closed**. If it cannot determine the approved scope — `state.json`
 missing or malformed, `current-run` holding an unusable run id, a `repository_root` that
@@ -228,6 +296,11 @@ absent entirely — it restricts writes to run artifacts rather than allowing th
 deliberately permissive case is a repository with no active run (or a run whose phase is
 `complete`), so ordinary work between runs is unaffected; `protected_paths` and the
 destructive-shell rules still apply there.
+
+A directory with **no `.agent-workflow/` at all** is a separate case: it is not a workflow
+project, so the guard stands down entirely, always-on rules included. That is what keeps a
+user-level install from policing every repository on the machine, and it is distinct from an
+initialized project between runs, where the always-on rules do apply.
 
 It also must preserve your pre-existing working-tree changes — no reset, restore, clean,
 amend, push, deploy, or credential changes (instructions rule #5).
@@ -429,7 +502,12 @@ touch multiple children, but `/workflow-mono-execute` activates and verifies one
 a time through the single `active_child` field. The workflow does not implement
 child-scoped or file-scoped concurrent locking. If you need true parallel work, run
 separate sessions from independent child project roots that each have their own workflow
-install and state, not through one parent orchestration run.
+state, not through one parent orchestration run.
+
+Those child sessions are not fully independent, though, and the workflow enforces the
+difference: a child session refuses to start a run while an enclosing repository has a
+non-complete run of its own, because the parent's Execute phase writes to the very files
+the child run would claim. Parallel child work is safe only while the root is idle.
 
 ### What if a project has no requirements or architecture docs?
 

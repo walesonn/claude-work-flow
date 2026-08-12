@@ -1,0 +1,126 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CHANGES = ROOT / ".claude" / "hooks" / "workflow-changes.py"
+
+
+def git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+class ChangeAttributionTests(unittest.TestCase):
+    """`git status --porcelain` reports repository-root-relative paths.
+
+    A monorepo child is a subdirectory of one Git repository, so without
+    translation every child's baseline captures its siblings' uncommitted work
+    and records paths the child's own `approved_files` can never match.
+    """
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.temp.name)
+        for child in ("api", "web"):
+            (self.repo / child / "src").mkdir(parents=True)
+            (self.repo / child / "src" / "app.ts").write_text("base\n")
+        git(self.repo, "init", "-q", ".")
+        git(self.repo, "config", "user.email", "workflow-tests@example.com")
+        git(self.repo, "config", "user.name", "workflow tests")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "init")
+
+        self.child = self.repo / "api"
+        self.run_dir = self.child / ".agent-workflow" / "runs" / "child-1"
+        self.run_dir.mkdir(parents=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def changes(self, *args):
+        return subprocess.run(
+            ["python3", str(CHANGES), *args],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def snapshot(self):
+        result = self.changes("snapshot", str(self.child), str(self.run_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads((self.run_dir / "baseline.json").read_text())
+
+    def compare(self, approved):
+        state = self.run_dir / "state.json"
+        state.write_text(json.dumps({"approved_files": approved}))
+        result = self.changes(
+            "compare", str(self.child), str(self.run_dir), str(state)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads((self.run_dir / "changed-files.json").read_text())
+
+    def test_baseline_ignores_sibling_projects(self):
+        (self.repo / "web" / "src" / "app.ts").write_text("sibling work\n")
+        baseline = self.snapshot()
+        self.assertEqual(baseline["pre_existing_changes"], {})
+        self.assertEqual(baseline["repository_prefix"], "api/")
+
+    def test_child_relative_paths_are_attributed_to_the_approved_plan(self):
+        self.snapshot()
+        (self.child / "src" / "app.ts").write_text("workflow change\n")
+        (self.repo / "web" / "src" / "app.ts").write_text("sibling work\n")
+
+        manifest = self.compare(["src/app.ts"])
+        self.assertEqual(
+            [item["path"] for item in manifest["workflow_changed"]], ["src/app.ts"]
+        )
+        self.assertEqual(manifest["unexpected_changes"], [])
+
+    def test_unapproved_child_path_is_still_unexpected(self):
+        self.snapshot()
+        (self.child / "src" / "surprise.ts").write_text("unplanned\n")
+
+        manifest = self.compare(["src/app.ts"])
+        self.assertEqual(
+            [item["path"] for item in manifest["unexpected_changes"]],
+            ["src/surprise.ts"],
+        )
+
+    def test_pre_existing_child_work_is_preserved_across_the_run(self):
+        (self.child / "src" / "app.ts").write_text("uncommitted before the run\n")
+        baseline = self.snapshot()
+        self.assertEqual(list(baseline["pre_existing_changes"]), ["src/app.ts"])
+
+        manifest = self.compare(["src/other.ts"])
+        self.assertEqual(manifest["pre_existing_changes_preserved"], ["src/app.ts"])
+        self.assertEqual(manifest["unexpected_changes"], [])
+
+    def test_standalone_repository_is_unaffected(self):
+        standalone = Path(self.temp.name) / "solo"
+        (standalone / "src").mkdir(parents=True)
+        (standalone / "src" / "app.ts").write_text("base\n")
+        git(standalone, "init", "-q", ".")
+        git(standalone, "config", "user.email", "workflow-tests@example.com")
+        git(standalone, "config", "user.name", "workflow tests")
+        git(standalone, "add", "-A")
+        git(standalone, "commit", "-qm", "init")
+        run_dir = standalone / ".agent-workflow" / "runs" / "run-1"
+        run_dir.mkdir(parents=True)
+
+        result = self.changes("snapshot", str(standalone), str(run_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        baseline = json.loads((run_dir / "baseline.json").read_text())
+        self.assertEqual(baseline["repository_prefix"], "")
+        self.assertEqual(baseline["pre_existing_changes"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

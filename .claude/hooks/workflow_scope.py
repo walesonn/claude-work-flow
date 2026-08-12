@@ -14,6 +14,14 @@ scope. The single exception is a genuinely absent or finished run, which yields
 `INACTIVE` — that must stay permissive, because `.agent-workflow/current-run` is
 never cleared and the repository has to remain usable outside a workflow.
 
+`DISABLED` is a distinct answer to a distinct question. An absent
+`.agent-workflow/` directory means "this is not a workflow project at all", which
+is not the same as "a workflow project between runs" (`INACTIVE`). The
+distinction only matters once the hooks are installed globally: the always-on
+rules — protected paths and destructive shell commands — must keep applying in
+every workflow project, and must not reach the unrelated repositories a
+user-level install also sees.
+
 This module is imported, not executed. Import it with `sys.dont_write_bytecode`
 already set so it never litters `.claude/hooks/` with a `__pycache__`.
 """
@@ -24,13 +32,16 @@ import os
 import re
 
 # Enforcement modes, ordered from most to least permissive.
+DISABLED = "disabled"      # not a workflow project; the hooks stand down entirely
 INACTIVE = "inactive"      # no run governs this call; only the always-on rules apply
 RESTRICTED = "restricted"  # read-only except run artifacts (also the fail-closed result)
 ENFORCE = "enforce"        # a valid state was resolved; apply its phase rules
 
-# Secret-bearing paths the workflow may never write, even if config.yml is
-# malformed, absent, or has had these entries removed.
-BUILTIN_PROTECTED_PATHS = (".env", ".env.prod*", "secrets/**")
+# Secret-bearing paths the workflow may never read or write, even if config.yml
+# is malformed, absent, or has had these entries removed. `.env` is listed twice
+# because fnmatch's `*` spans separators: `.env` alone cannot match `sub/.env`,
+# and `**/.env` alone cannot match a top-level `.env`.
+BUILTIN_PROTECTED_PATHS = (".env", "**/.env", ".env.prod*", "secrets/**")
 
 # A run id becomes a path segment under .agent-workflow/runs/, so it must not be
 # able to traverse. The former shell hook interpolated it unchecked.
@@ -243,6 +254,13 @@ def resolve(project_dir):
 
     def restricted(reason):
         return Scope(RESTRICTED, project_dir, reason=reason)
+
+    # No .agent-workflow/ at all: the workflow was never initialized here, so
+    # nothing about this project is ours to police. A user-level install sees
+    # every repository on the machine and must stay out of the way in all of
+    # them. Checked before current-run so the answer never depends on run state.
+    if not os.path.isdir(os.path.join(project_dir, ".agent-workflow")):
+        return Scope(DISABLED, project_dir)
 
     current_run = os.path.join(project_dir, ".agent-workflow", "current-run")
     if not os.path.isfile(current_run):

@@ -23,9 +23,30 @@ def run_git(repo, *args):
     return result.stdout
 
 
+def prefix(repo):
+    """The repository-root-relative path of `repo`, as `sub/dir/` or ``.
+
+    Non-empty whenever `repo` is a subdirectory of a larger Git repository —
+    the normal case for a monorepo child, whether it is being worked on by a
+    parent orchestration run or by a standalone session started inside it.
+    """
+    return run_git(repo, "rev-parse", "--show-prefix").decode("utf-8", "replace").strip()
+
+
 def status(repo):
-    raw = run_git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    """Working-tree status for `repo`'s own subtree, in `repo`-relative paths.
+
+    Both translations matter. `--porcelain` paths are always relative to the
+    repository root, not to `-C`, so in a monorepo child they arrive carrying a
+    `api/` prefix that no longer matches the child-relative `approved_files` and
+    resolves to a nonexistent path under `fingerprint`. The `-- .` pathspec is
+    what keeps a sibling project's uncommitted work out of this child's
+    baseline; without it every child sees every other child's edits as its own
+    unexpected changes.
+    """
+    raw = run_git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
     fields = raw.decode("utf-8", "surrogateescape").split("\0")
+    scope = prefix(repo)
     entries = {}
     index = 0
     while index < len(fields) - 1:
@@ -34,10 +55,14 @@ def status(repo):
         if not record:
             continue
         code, path = record[:2], record[3:]
-        entries[path] = code
         # Porcelain v1 supplies an additional original path for renames/copies.
         if "R" in code or "C" in code:
             index += 1
+        if scope:
+            if not path.startswith(scope):
+                continue
+            path = path[len(scope):]
+        entries[path] = code
     return entries
 
 
@@ -72,6 +97,10 @@ def snapshot(repo, run_dir):
     baseline = {
         "version": 1,
         "repository_root": str(repo.resolve()),
+        # `head` and `repository_prefix` describe the ENCLOSING Git repository.
+        # For a monorepo child they are the monorepo's HEAD and the child's path
+        # within it; `pre_existing_changes` keys stay child-relative.
+        "repository_prefix": prefix(repo),
         "head": run_git(repo, "rev-parse", "HEAD").decode().strip(),
         "pre_existing_changes": files,
     }

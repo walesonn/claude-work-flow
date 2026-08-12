@@ -1,8 +1,14 @@
 # Monorepo parent registry. Populated by /workflow-mono-init.
 #
-# Each child must have its OWN workflow install (run /workflow-init inside the
-# child directory first). This file only tells the parent orchestrator which
-# children exist and how they depend on one another.
+# Each child must have its OWN .agent-workflow state: its project profile,
+# config, runs, and changelog all live under the child directory. Create it with
+# `install.sh <child> --state-only` (or /workflow-init inside the child). The
+# runtime adapter itself does NOT need to be duplicated per child — a child's own
+# hooks and plugins are inert during a parent session anyway, so one user-level
+# `install.sh --global` serves the root and every child.
+#
+# This file only tells the parent orchestrator which children exist and how they
+# depend on one another.
 #
 #   name:       unique child identifier used in commands and run state.
 #   path:       child directory relative to this monorepo root.

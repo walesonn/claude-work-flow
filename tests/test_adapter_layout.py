@@ -42,6 +42,30 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
             for field in claude_only_fields:
                 self.assertNotIn(field, text, path.name)
 
+    def test_run_creating_commands_check_for_an_enclosing_run(self):
+        """Both runtimes must gate on workflow-runlock.py, not just one."""
+        for runtime in (".claude", ".opencode"):
+            for name in (
+                "workflow-plan.md",
+                "workflow-execute.md",
+                "workflow-resume.md",
+            ):
+                path = ROOT / runtime / "commands" / name
+                with self.subTest(command=str(path.relative_to(ROOT))):
+                    self.assertIn("workflow-runlock.py check", path.read_text())
+
+    def test_helper_scripts_referenced_by_commands_exist(self):
+        hooks = ROOT / ".claude" / "hooks"
+        referenced = set()
+        for runtime in (".claude", ".opencode"):
+            for path in (ROOT / runtime / "commands").glob("*.md"):
+                for fragment in path.read_text().split("python3 .claude/hooks/")[1:]:
+                    referenced.add(fragment.split()[0])
+        self.assertTrue(referenced)
+        for script in sorted(referenced):
+            with self.subTest(script=script):
+                self.assertTrue((hooks / script).is_file(), script)
+
     def test_orchestrating_commands_name_the_opencode_task_tool(self):
         for name in (
             "workflow-plan.md",

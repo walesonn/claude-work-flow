@@ -9,6 +9,7 @@ Create a workflow run for this task: `$ARGUMENTS`.
 
 1. Require `.agent-workflow/project-profile.json` with a `mode` other than `unset`; instruct the user to run `/workflow-init new` or `/workflow-init existing` if it is absent or uninitialized.
 2. Before creating any run directory or artifact, check `.agent-workflow/current-run`. If it is absent or empty, continue. If it names a run whose `state.json` has `phase: "complete"`, continue and replace the marker later. If it names any non-complete run, stop immediately without creating artifacts; report the active run id, phase, status, and next safe command (`/workflow-status <run-id>`, `/workflow-resume <run-id>`, or `/workflow-execute <run-id>` if it is awaiting approval). If the marker is invalid or its state is missing/malformed, stop and tell the user to inspect or repair `.agent-workflow/current-run`; do not create a partial new run.
+2b. Also confirm no enclosing repository is mid-run: `python3 .claude/hooks/workflow-runlock.py check .`. If it fails, stop without creating artifacts and report its message verbatim. Step 2 only sees this project's own marker, so in a monorepo it cannot tell that the parent root is already executing this project as a child.
 3. Create a UTC run ID using `YYYYMMDDTHHMMSSZ-<short-random-suffix>` and create `.agent-workflow/runs/<run-id>/`.
 4. Snapshot the current Git state, or record `not-a-git-repository` without failing.
 5. Write `task.md` containing the exact user task.
