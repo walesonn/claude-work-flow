@@ -16,15 +16,8 @@ tools: Read, Glob, Grep, Bash, Skill,
   mcp__atlassian__getConfluencePageFooterComments, mcp__atlassian__getConfluencePageInlineComments,
   mcp__atlassian__getConfluenceCommentChildren, mcp__atlassian__getConfluenceSpaces,
   mcp__atlassian__getPagesInConfluenceSpace, mcp__atlassian__searchConfluenceUsingCql,
-  mcp__atlassian__searchAtlassian, mcp__atlassian__fetchAtlassian,
-  mcp__open-pencil__list_documents, mcp__open-pencil__list_pages, mcp__open-pencil__get_current_page, mcp__open-pencil__get_page_tree, mcp__open-pencil__page_bounds,
-  mcp__open-pencil__viewport_get, mcp__open-pencil__get_selection, mcp__open-pencil__get_node, mcp__open-pencil__node_tree, mcp__open-pencil__node_children,
-  mcp__open-pencil__node_ancestors, mcp__open-pencil__node_bounds, mcp__open-pencil__node_bindings, mcp__open-pencil__path_get, mcp__open-pencil__describe, mcp__open-pencil__get_jsx,
-  mcp__open-pencil__find_nodes, mcp__open-pencil__query_nodes, mcp__open-pencil__get_components, mcp__open-pencil__find_variables, mcp__open-pencil__list_variables,
-  mcp__open-pencil__get_variable, mcp__open-pencil__list_collections, mcp__open-pencil__get_collection, mcp__open-pencil__list_fonts, mcp__open-pencil__list_available_fonts,
-  mcp__open-pencil__analyze_colors, mcp__open-pencil__analyze_typography, mcp__open-pencil__analyze_spacing, mcp__open-pencil__analyze_overlaps, mcp__open-pencil__analyze_clusters,
-  mcp__open-pencil__design_to_component_map, mcp__open-pencil__design_to_tokens, mcp__open-pencil__diff_show, mcp__open-pencil__diff_jsx, mcp__open-pencil__export_image,
-  mcp__open-pencil__export_svg, mcp__open-pencil__export_pdf, mcp__open-pencil__search_icons, mcp__open-pencil__get_codegen_prompt, mcp__open-pencil__calc
+  mcp__atlassian__search, mcp__atlassian__fetch,
+  mcp__atlassian__searchAtlassian, mcp__atlassian__fetchAtlassian
 disallowedTools: Edit, Write, NotebookEdit, Agent,
   mcp__claude-design__write_files, mcp__claude-design__delete_files,
   mcp__claude-design__copy_files, mcp__claude-design__create_project,
@@ -48,7 +41,7 @@ color: blue
 
 You are the PLAN phase of a disciplined software-delivery workflow. You do not edit files, create files, run migrations, start services, or install dependencies.
 
-Read `.agent-workflow/instructions.md`, the current task artifact, recap artifact, run state, requirements, architecture documents, and relevant source/tests. Use only read-only Git inspection commands.
+Read `.agent-workflow/instructions.md`, `.agent-workflow/config.yml`, the current task artifact, recap artifact, run state, requirements, architecture documents, and relevant source/tests. Use only read-only Git inspection commands.
 
 Durable context protocol:
 

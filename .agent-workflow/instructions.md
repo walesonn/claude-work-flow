@@ -2,6 +2,8 @@
 
 This directory is durable workflow memory. It is not a replacement for the repository's existing architecture, contributor guidance, or tests.
 
+This file is what every phase reads. Parent-orchestration mechanics for a monorepo live in `instructions-monorepo.md` and are read only by the `workflow-mono-*` phases — a single-repo phase, including one running as a child inside a parent run, does not need them. Installer and runtime-layout notes live in `README.md` §Runtime layout.
+
 ## Non-Negotiable Rules
 
 1. A plan must be reviewed and explicitly approved by a human before implementation.
@@ -14,21 +16,8 @@ This directory is durable workflow memory. It is not a replacement for the repos
 8. Keep changelog context bounded to the configured recent entries plus task-relevant records.
 9. The workflow never requests, resolves, stores, or transports smoke-test login credentials. `.claude/skills/smoke-login/SKILL.md` is the only place that describes what the retest browser check needs to log in and where those values come from; because it is committed repository text, outside the `.env` / `**/secrets/**` read denials, it must name where a credential comes from and never contain a literal value. Credentials are test-account only, used solely to log into the app for verification, and never persisted to run artifacts, state, plans, or the repository, nor echoed through logged tools (Bash/Edit/Write). This is distinct from — and does not weaken — rule 5's prohibition on modifying application credentials.
 10. In a monorepo parent run, a downstream child never executes until every child it depends on has passed; a child failure halts the whole run and requires a new scoped parent plan and a new approval.
-11. A repository has only one active workflow run at a time. `/workflow-plan` and `/workflow-mono-plan` must refuse to create a new run while `.agent-workflow/current-run` points to any non-complete run, including a monorepo parent run. The rule extends upward: a project nested inside another workflow repository must also refuse while an enclosing repository is mid-run (see §Monorepo Parent Orchestration, "Enclosing-run check").
+11. A repository has only one active workflow run at a time. `/workflow-plan` and `/workflow-mono-plan` must refuse to create a new run while `.agent-workflow/current-run` points to any non-complete run, including a monorepo parent run. The rule extends upward: a project nested inside another workflow repository must also refuse while an enclosing repository is mid-run (see `instructions-monorepo.md`, "Enclosing-run check").
 12. Recap, Plan, Execute, Review, Mono Recap, and Mono Plan outputs must include `## Durable Context Used`, citing applicable requirement IDs, architecture files, or explicit fallback evidence when requirements or architecture docs are absent.
-
-## Where the Install Lives
-
-The workflow has two halves that resolve independently, and either half may sit anywhere the runtime looks for it:
-
-- **Code** — phase agents, commands, and the `.claude/hooks/` scripts. The hooks locate their own shared module through `__file__` and the shell wrapper locates `workflow-guard.py` through `BASH_SOURCE`, so this half works from a repo's `.claude/`/`.opencode/` or from the user-level config dir (`install.sh --global`).
-- **State** — `.agent-workflow/`, always in the project being worked on. The hooks read it from `CLAUDE_PROJECT_DIR` (falling back to the cwd), which is the project, never the directory the code lives in.
-
-Consequences worth knowing:
-
-- A project with **no `.agent-workflow/` directory is not a workflow project**, and the guard stands down completely there — including its always-on protected-path and destructive-command rules. That is what makes a user-level install safe: it is visible to every repository on the machine but governs only initialized ones. An initialized project between runs is a different state (`inactive`) and keeps the always-on rules.
-- A user-level `settings.json` carries the **hooks only**. `permissions.deny` cannot be conditioned on whether a project is initialized, so a machine-wide `Bash(git push *)` deny is not part of a global install; the guard's own always-on rules cover the same commands, and its protected-path rule covers reads as well as writes.
-- If a repository has its own `.claude/` install *and* a user-level one, both levels' hooks fire. The guard reaches the same verdict either way, but each tool event is audited twice — remove the repo-local copy.
 
 ## Run State
 
@@ -70,29 +59,6 @@ Before Execute, the coordinator writes `baseline.json`. After Execute, it writes
 `changed-files.json`, which separates work caused by the run from changes that were
 already present in the worktree. Retest and Review must fail a run containing an
 `unexpected_changes` entry. Changelog entries may describe only `workflow_changed`.
-
-## Monorepo Parent Orchestration
-
-A monorepo root may orchestrate several child projects, each of which holds its own `.agent-workflow/` state in its own subdirectory. The parent commands are `/workflow-mono-init`, `/workflow-mono-plan`, `/workflow-mono-execute`, `/workflow-mono-status`, and `/workflow-mono-resume`.
-
-Parent pipeline:
-
-```
-mono-recap → (per-child recap → plan)* → mono-plan → [ONE APPROVAL GATE]
-  → for each child in dependency order: execute → retest → review → changelog
-  → mono-changelog → complete
-```
-
-- **Registry.** `.agent-workflow/mono.yml` lists children (`name`, `path`, `depends_on`). The touched subset is topologically sorted into the parent state `order`; cycles are rejected.
-- **Parent run state.** The parent run lives at `.agent-workflow/runs/<parent-id>/state.json`, is marked `mono: true`, and is validated against `mono-run-state.schema.json`. It carries `order`, `active_child`, and a `children` ledger. `.agent-workflow/current-run` points at the parent run.
-- **Single-active-child invariant.** The parent executes children strictly one at a time. `active_child` is a single scalar; while it is set, the guard resolves the active child's own `state.json` and enforces that child's real phase and its child-relative `approved_files`, scoped to the child directory. While `active_child` is null (recap/plan/approval), writes are limited to run artifacts. Because the orchestrator advances the child state's `phase` as it drives each sub-phase, a child's retest and review remain hook-enforced read-only — independent verification still holds.
-- **No parallel parent execution.** Parent orchestration intentionally serializes children instead of locking by child or file path. Independent monorepo work must be modeled as separate sequential parent runs, or run from independently opened child project roots that have their own workflow state.
-- **Enclosing-run check.** `.agent-workflow/current-run` is a mutex only within the directory holding it, so a session started inside a child cannot see a parent run already executing that child — both runs would be approved and enforced separately against the same files. `/workflow-plan`, `/workflow-execute`, and `/workflow-resume` therefore run `python3 .claude/hooks/workflow-runlock.py check .` before creating or advancing a run, which walks the ancestors and refuses when one is mid-run. It fails closed: an ancestor marker whose state cannot be read blocks rather than passes.
-- **Change attribution across a single Git repository.** `git status --porcelain` reports paths relative to the *repository* root, not to the directory passed with `-C`. `workflow-changes.py` therefore scopes each snapshot with a pathspec and strips the child's prefix, so a child's `baseline.json` and `changed-files.json` describe only its own subtree. Without that, every child would see its siblings' uncommitted work as its own `unexpected_changes`.
-- **Aggregated approval.** The human approves the parent plan once. Each child's approved scope is stored in that child's own state and is what the guard checks when the child is active; the parent's own `approved_files` stays empty.
-- **Per-project verification.** Each child's retest and review use that child's own `project-profile.json` commands, `config.yml` browser triggers and `base_url`, and that child's own `.claude/skills/smoke-login/SKILL.md` when present.
-- **Enforcement note.** Both runtime adapters enforce from the monorepo-root session; a child's own hooks/plugins are inert during a parent session. All enforcement therefore comes from the root guard via the active-child indirection above, with each runtime's phase-agent permissions providing an additional per-phase boundary. Because of this, duplicating the runtime adapter into every child buys nothing: install it once at user level (`install.sh --global`) and give each child only its state (`install.sh <child> --state-only`).
-- **No cross-project atomicity.** Commits, pushes, and resets stay banned. A partial run (an upstream child passed, a downstream child failed) leaves uncommitted changes across subdirectories; the parent reports per-child status and the human owns version control. There is deliberately no rollback.
 
 ## Skills
 

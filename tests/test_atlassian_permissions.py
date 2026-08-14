@@ -1,8 +1,10 @@
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parents[1]
+from workflow_test_support import ROOT, mcp_phase_servers
 
 READ_TOOLS = (
     "atlassianUserInfo",
@@ -24,6 +26,11 @@ READ_TOOLS = (
     "getConfluenceSpaces",
     "getPagesInConfluenceSpace",
     "searchConfluenceUsingCql",
+    # The Atlassian MCP server has shipped the generic search/fetch pair under two
+    # spellings. Granting both keeps planning working regardless of server version;
+    # granting only the long form left the generic tools silently ungranted.
+    "search",
+    "fetch",
     "searchAtlassian",
     "fetchAtlassian",
 )
@@ -79,9 +86,9 @@ class AtlassianPlanningPermissionTests(unittest.TestCase):
                 self.assertIn(f"mcp__atlassian__{tool}", disallowed, (name, tool))
 
     def test_both_planning_phases_opt_in_to_atlassian(self):
-        config = (ROOT / ".agent-workflow" / "config.yml").read_text()
-        self.assertIn("  plan: [atlassian]", config)
-        self.assertIn("  mono_plan: [atlassian]", config)
+        servers = mcp_phase_servers()
+        self.assertIn("atlassian", servers["plan"])
+        self.assertIn("atlassian", servers["mono_plan"])
 
 
 if __name__ == "__main__":

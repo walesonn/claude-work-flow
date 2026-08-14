@@ -90,8 +90,8 @@ class InstallerPlatformTests(unittest.TestCase):
             self.assertIn('"atlassian_getConfluencePage": allow', mono_plan_agent)
             self.assertNotIn('"atlassian_createJiraIssue": allow', plan_agent)
             config = (target / ".agent-workflow/config.yml").read_text()
-            self.assertIn("  plan: [atlassian]", config)
-            self.assertIn("  mono_plan: [atlassian]", config)
+            self.assertRegex(config, r"\n  plan: \[[^\]]*\batlassian\b")
+            self.assertRegex(config, r"\n  mono_plan: \[[^\]]*\batlassian\b")
 
             second = self.install(target, "opencode")
             self.assertEqual(second.returncode, 0, second.stderr)

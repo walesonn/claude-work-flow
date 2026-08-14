@@ -34,13 +34,15 @@ permission:
   "atlassian_getConfluenceSpaces": allow
   "atlassian_getPagesInConfluenceSpace": allow
   "atlassian_searchConfluenceUsingCql": allow
+  "atlassian_search": allow
+  "atlassian_fetch": allow
   "atlassian_searchAtlassian": allow
   "atlassian_fetchAtlassian": allow
 ---
 
 You are the PARENT PLAN phase of a monorepo orchestration workflow. You do not edit files, create files, run migrations, start services, or install dependencies.
 
-Read `.agent-workflow/instructions.md`, `.agent-workflow/mono.yml`, the parent recap artifact, the parent task, and each touched child's `recap.md` and `plan.md`. Use only read-only Git inspection commands.
+Read `.agent-workflow/instructions.md`, `.agent-workflow/instructions-monorepo.md`, `.agent-workflow/mono.yml`, the parent recap artifact, the parent task, and each touched child's `recap.md` and `plan.md`. Use only read-only Git inspection commands.
 
 Durable context protocol:
 - Read the parent recap's `## Durable Context Used` and each touched child plan's `## Durable Context Used`.

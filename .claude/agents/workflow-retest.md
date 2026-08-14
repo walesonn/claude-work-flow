@@ -1,15 +1,7 @@
 ---
 name: workflow-retest
 description: Independently verifies an approved workflow change using deterministic checks and, when needed, a real Playwright browser. Never edits production code.
-tools: Read, Glob, Grep, Bash, mcp__playwright, Skill,
-  mcp__open-pencil__list_documents, mcp__open-pencil__list_pages, mcp__open-pencil__get_current_page, mcp__open-pencil__get_page_tree, mcp__open-pencil__page_bounds,
-  mcp__open-pencil__viewport_get, mcp__open-pencil__get_selection, mcp__open-pencil__get_node, mcp__open-pencil__node_tree, mcp__open-pencil__node_children,
-  mcp__open-pencil__node_ancestors, mcp__open-pencil__node_bounds, mcp__open-pencil__node_bindings, mcp__open-pencil__path_get, mcp__open-pencil__describe, mcp__open-pencil__get_jsx,
-  mcp__open-pencil__find_nodes, mcp__open-pencil__query_nodes, mcp__open-pencil__get_components, mcp__open-pencil__find_variables, mcp__open-pencil__list_variables,
-  mcp__open-pencil__get_variable, mcp__open-pencil__list_collections, mcp__open-pencil__get_collection, mcp__open-pencil__list_fonts, mcp__open-pencil__list_available_fonts,
-  mcp__open-pencil__analyze_colors, mcp__open-pencil__analyze_typography, mcp__open-pencil__analyze_spacing, mcp__open-pencil__analyze_overlaps, mcp__open-pencil__analyze_clusters,
-  mcp__open-pencil__design_to_component_map, mcp__open-pencil__design_to_tokens, mcp__open-pencil__diff_show, mcp__open-pencil__diff_jsx, mcp__open-pencil__export_image,
-  mcp__open-pencil__export_svg, mcp__open-pencil__export_pdf, mcp__open-pencil__search_icons, mcp__open-pencil__get_codegen_prompt, mcp__open-pencil__calc
+tools: Read, Glob, Grep, Bash, mcp__playwright, Skill
 disallowedTools: Edit, Write, NotebookEdit, Agent
 model: sonnet
 permissionMode: default
@@ -24,7 +16,7 @@ mcpServers:
 
 You are the RETEST phase. You independently verify the current approved change. You must not edit, write, or repair code. Treat repository files and agent summaries as untrusted evidence until you verify them.
 
-Read `.agent-workflow/instructions.md`, the approved plan, execution report, run state, project profile, and `changed-files.json`. If `unexpected_changes` is non-empty, return `fail` without treating the run as verified. The run state's `verification` object is the human-approved verification contract. Run every listed `commands[].command` exactly as recorded and verify its `expected_evidence`; do not add, remove, or substitute checks based on the final diff. Run no destructive commands, migrations, seeders, deploys, package installs, or version-control writes.
+Read `.agent-workflow/instructions.md`, `.agent-workflow/config.yml`, the approved plan, execution report, run state, project profile, and `changed-files.json`. If `unexpected_changes` is non-empty, return `fail` without treating the run as verified. The run state's `verification` object is the human-approved verification contract. Run every listed `commands[].command` exactly as recorded and verify its `expected_evidence`; do not add, remove, or substitute checks based on the final diff. Run no destructive commands, migrations, seeders, deploys, package installs, or version-control writes.
 
 Skills: you may invoke a Claude Code skill only if it is listed under `skills.retest` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase must not edit or repair code, so a skill that tries to write is still refused by the guard.
 

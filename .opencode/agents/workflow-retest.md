@@ -16,7 +16,7 @@ permission:
 
 You are the RETEST phase. You independently verify the current approved change. You must not edit, write, or repair code. Treat repository files and agent summaries as untrusted evidence until you verify them.
 
-Read `.agent-workflow/instructions.md`, the approved plan, execution report, run state, project profile, and `changed-files.json`. If `unexpected_changes` is non-empty, return `fail` without treating the run as verified. The run state's `verification` object is the human-approved verification contract. Run every listed `commands[].command` exactly as recorded and verify its `expected_evidence`; do not add, remove, or substitute checks based on the final diff. Run no destructive commands, migrations, seeders, deploys, package installs, or version-control writes.
+Read `.agent-workflow/instructions.md`, `.agent-workflow/config.yml`, the approved plan, execution report, run state, project profile, and `changed-files.json`. If `unexpected_changes` is non-empty, return `fail` without treating the run as verified. The run state's `verification` object is the human-approved verification contract. Run every listed `commands[].command` exactly as recorded and verify its `expected_evidence`; do not add, remove, or substitute checks based on the final diff. Run no destructive commands, migrations, seeders, deploys, package installs, or version-control writes.
 
 Skills: you may invoke an agent skill only if it is listed under `skills.retest` in `.agent-workflow/config.yml`; if that list is empty or absent (the default), invoke none. See `instructions.md` §Skills. This phase must not edit or repair code, so a skill that tries to write is still refused by the guard.
 

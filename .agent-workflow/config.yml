@@ -49,13 +49,18 @@ skills:
 # `skills` above: the hard gate is each runtime adapter's phase-agent tool permissions,
 # which ship with the workflow.
 #
-# This checkout opts both planning phases into Atlassian. Their agent definitions expose
-# only named Jira/Confluence read and search tools; every Atlassian mutation tool and every
-# unknown future tool remains denied. `retest`'s Playwright access is built into that agent
-# and needs no entry here.
+# This checkout opts both planning phases into Atlassian, and `plan` additionally into
+# claude-design. Their agent definitions expose only named read tools; every mutation tool
+# and every unknown future tool remains denied. `retest`'s Playwright access is built into
+# that agent and needs no entry here.
+#
+# Every server listed here must appear in the corresponding phase agent's tool grants, and
+# nothing may be granted that is not listed here. `tests/test_adapter_layout.py` asserts
+# both directions for both runtimes, so a server added to an agent without a matching entry
+# below is a test failure rather than a silent capability.
 mcp:
   recap: []
-  plan: [atlassian]
+  plan: [atlassian, claude-design]
   mono_plan: [atlassian]
   execute: []
   retest: []

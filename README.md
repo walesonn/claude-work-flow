@@ -73,6 +73,10 @@ refreshes managed adapter files and shared hook scripts while preserving
 project-owned workflow configuration and context.
 
 - Replaced managed files are backed up beside the original as `<file>.bak`.
+- `.agent-workflow/instructions.md` is project-owned, so an existing install keeps
+  its own copy on update. New files (such as `instructions-monorepo.md`) are added,
+  but rewrites of a file you already have need `--force`, which backs up the
+  original first.
 - `.claude/settings.json` is merged only when the Claude adapter is selected.
 - `CLAUDE.md` and/or `AGENTS.md` receive marked workflow sections without
   replacing existing project instructions.
@@ -137,6 +141,36 @@ Under a `--global` install the three adapter directories move to
 `.agent-workflow/` stays in every project. Nothing else changes: the hooks find
 their own module relative to themselves and their run state relative to the
 project.
+
+### Where the install lives
+
+The workflow has two halves that resolve independently, and either half may sit
+anywhere the runtime looks for it:
+
+- **Code** — phase agents, commands, and the `.claude/hooks/` scripts. The hooks
+  locate their own shared module through `__file__` and the shell wrapper locates
+  `workflow-guard.py` through `BASH_SOURCE`, so this half works from a repo's
+  `.claude/`/`.opencode/` or from the user-level config dir (`install.sh --global`).
+- **State** — `.agent-workflow/`, always in the project being worked on. The hooks
+  read it from `CLAUDE_PROJECT_DIR` (falling back to the cwd), which is the project,
+  never the directory the code lives in.
+
+Consequences worth knowing:
+
+- A project with **no `.agent-workflow/` directory is not a workflow project**, and
+  the guard stands down completely there — including its always-on protected-path
+  and destructive-command rules. That is what makes a user-level install safe: it is
+  visible to every repository on the machine but governs only initialized ones. An
+  initialized project between runs is a different state (`inactive`) and keeps the
+  always-on rules.
+- A user-level `settings.json` carries the **hooks only**. `permissions.deny` cannot
+  be conditioned on whether a project is initialized, so a machine-wide
+  `Bash(git push *)` deny is not part of a global install; the guard's own always-on
+  rules cover the same commands, and its protected-path rule covers reads as well as
+  writes.
+- If a repository has its own `.claude/` install *and* a user-level one, both levels'
+  hooks fire. The guard reaches the same verdict either way, but each tool event is
+  audited twice — remove the repo-local copy.
 
 The canonical shared skill location is `.claude/skills/<name>/SKILL.md`, which
 both Claude Code and OpenCode discover. The committed smoke-login skill contains
