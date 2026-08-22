@@ -3,7 +3,7 @@ name: workflow-execute
 description: Implements a human-approved workflow plan and its required tests without scope creep. Use only after explicit plan approval.
 tools: Read, Glob, Grep, Edit, Write, Bash, Skill
 disallowedTools: Agent, mcp__*
-model: sonnet
+model: opus
 permissionMode: acceptEdits
 maxTurns: 50
 color: green

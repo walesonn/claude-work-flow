@@ -33,7 +33,7 @@ disallowedTools: Edit, Write, NotebookEdit, Agent,
   mcp__atlassian__addTeamworkGraphContext, mcp__atlassian__createCompassComponent,
   mcp__atlassian__createCompassComponentRelationship,
   mcp__atlassian__createCompassCustomFieldDefinition
-model: sonnet
+model: opus
 permissionMode: plan
 maxTurns: 24
 color: blue
