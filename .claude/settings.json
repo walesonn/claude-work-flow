@@ -15,7 +15,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|NotebookEdit|Read",
+        "matcher": "Bash|Edit|Write|NotebookEdit|Read|bash|edit|write|read|read_image|grep|glob",
         "hooks": [
           {
             "type": "command",
@@ -27,7 +27,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "matcher": "Bash|Edit|Write|NotebookEdit|bash|edit|write",
         "hooks": [
           {
             "type": "command",

@@ -25,15 +25,21 @@ class InstallerPlatformTests(unittest.TestCase):
             check=False,
         )
 
-    def home_env(self, home):
+    def home_env(self, home, dsh_home=None):
         """Point every user-level config lookup at a throwaway home."""
         env = dict(os.environ)
         env["HOME"] = str(home)
         env["CLAUDE_CONFIG_DIR"] = str(Path(home) / ".claude")
         env["XDG_CONFIG_HOME"] = str(Path(home) / ".config")
+        if dsh_home is None:
+            # A DSH_HOME inherited from the surrounding session would send the
+            # skills outside the throwaway home; drop it and exercise ~/.dsh.
+            env.pop("DSH_HOME", None)
+        else:
+            env["DSH_HOME"] = str(dsh_home)
         return env
 
-    def install_global(self, home, platform=None, *extra):
+    def install_global(self, home, platform=None, *extra, dsh_home=None):
         command = [str(INSTALLER), "--global"]
         if platform:
             command.extend(["--platform", platform])
@@ -44,7 +50,7 @@ class InstallerPlatformTests(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
-            env=self.home_env(home),
+            env=self.home_env(home, dsh_home),
         )
 
     def test_default_installs_only_claude_adapter(self):
@@ -107,6 +113,156 @@ class InstallerPlatformTests(unittest.TestCase):
             self.assertTrue((target / ".opencode/agents/workflow-plan.md").is_file())
             self.assertTrue((target / "CLAUDE.md").is_file())
             self.assertTrue((target / "AGENTS.md").is_file())
+
+    def test_dsh_installs_skills_and_phase_agents_without_claude_ui(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            result = self.install(target, "dsh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            skills = target / ".dsh/skills"
+            self.assertTrue((skills / "workflow-plan.md").is_file())
+            self.assertTrue((skills / "workflow-mono-execute.md").is_file())
+            self.assertEqual(len(list(skills.glob("*.md"))), 10)
+            # DSH has no named-subagent registry: the skills read the phase agents
+            # as files, so those ship even though the Claude Code half does not.
+            self.assertTrue((target / ".claude/agents/workflow-plan.md").is_file())
+            self.assertTrue((target / ".claude/hooks/workflow-guard.py").is_file())
+            self.assertFalse((target / ".claude/commands").exists())
+            self.assertFalse((target / ".claude/settings.json").exists())
+            self.assertFalse((target / "CLAUDE.md").exists())
+            self.assertFalse((target / ".opencode").exists())
+            # .dsh/README.md documents the port and is not part of the install.
+            self.assertFalse((skills / "README.md").exists())
+            self.assertFalse((target / ".dsh/README.md").exists())
+
+            # A repo install stays project-relative for hooks and phase agents.
+            plan_skill = (skills / "workflow-plan.md").read_text()
+            self.assertIn("python3 .claude/hooks/", plan_skill)
+            self.assertIn("`.claude/agents/<agent>.md`", plan_skill)
+
+            agents = (target / "AGENTS.md").read_text()
+            self.assertIn("`/workflow-plan <task>`", agents)
+            self.assertIn(".dsh/skills/", agents)
+            self.assertEqual(agents.count("BEGIN agent-work-flow for DSH"), 1)
+            self.assertNotIn("BEGIN agent-work-flow for OpenCode", agents)
+
+            second = self.install(target, "dsh")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(
+                (target / "AGENTS.md").read_text().count("BEGIN agent-work-flow for DSH"),
+                1,
+            )
+
+    def test_all_installs_every_adapter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            result = self.install(target, "all")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / ".claude/commands/workflow-plan.md").is_file())
+            self.assertTrue((target / ".opencode/agents/workflow-plan.md").is_file())
+            self.assertTrue((target / ".dsh/skills/workflow-plan.md").is_file())
+            agents = (target / "AGENTS.md").read_text()
+            self.assertEqual(agents.count("BEGIN agent-work-flow for OpenCode"), 1)
+            self.assertEqual(agents.count("BEGIN agent-work-flow for DSH"), 1)
+
+    def test_platform_accepts_a_comma_separated_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            result = self.install(target, "claude,dsh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / ".claude/commands/workflow-plan.md").is_file())
+            self.assertTrue((target / ".dsh/skills/workflow-plan.md").is_file())
+            self.assertTrue((target / "CLAUDE.md").is_file())
+            self.assertFalse((target / ".opencode").exists())
+
+    def test_dsh_state_only_writes_state_and_no_skills(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            result = self.install(target, "dsh", "--state-only")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / ".agent-workflow/instructions.md").is_file())
+            self.assertIn(
+                "BEGIN agent-work-flow for DSH", (target / "AGENTS.md").read_text()
+            )
+            self.assertFalse((target / ".dsh").exists())
+            self.assertFalse((target / ".claude").exists())
+
+    def test_global_dsh_installs_skills_under_the_dsh_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            result = self.install_global(home, "dsh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            # DSH scans <dshHome>/skills, and the home defaults to ~/.dsh.
+            skills = home / ".dsh" / "skills"
+            self.assertTrue((skills / "workflow-plan.md").is_file())
+            self.assertTrue((home / ".claude/agents/workflow-plan.md").is_file())
+            self.assertTrue((home / ".claude/hooks/workflow-guard.py").is_file())
+            self.assertFalse((home / ".claude/commands").exists())
+            # The state half belongs to each repository, never to the home dir.
+            self.assertFalse((home / ".agent-workflow").exists())
+            self.assertFalse((home / "AGENTS.md").exists())
+
+    def test_global_dsh_honours_dsh_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            dsh_home = Path(directory) / "elsewhere"
+            home.mkdir()
+            result = self.install_global(home, "dsh", dsh_home=dsh_home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((dsh_home / "skills/workflow-plan.md").is_file())
+            self.assertFalse((home / ".dsh").exists())
+
+    def test_global_dsh_skills_reference_user_level_hooks_and_agents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.assertEqual(self.install_global(home, "dsh").returncode, 0)
+
+            config = home / ".claude"
+            rewritten = 0
+            for skill in (home / ".dsh" / "skills").glob("*.md"):
+                text = skill.read_text()
+                with self.subTest(skill=skill.name):
+                    # Both cwd-relative forms resolve against the project being
+                    # worked on, where a user-level install has no .claude/.
+                    self.assertNotIn("python3 .claude/hooks/", text)
+                    self.assertNotIn("`.claude/agents/", text)
+                for helper in ("workflow-runlock.py", "workflow-verification.py"):
+                    if helper in text:
+                        rewritten += 1
+                        self.assertIn(f'"{config}/hooks/{helper}"', text)
+                        self.assertTrue((config / "hooks" / helper).is_file())
+                if "agents/<agent>.md" in text:
+                    rewritten += 1
+                    self.assertIn(f"{config}/agents/<agent>.md", text)
+            self.assertGreater(rewritten, 0)
+
+            # Staging must not rewrite the checkout the installer was run from.
+            source = (ROOT / ".dsh/skills/workflow-plan.md").read_text()
+            self.assertIn("python3 .claude/hooks/", source)
+            self.assertIn("`.claude/agents/<agent>.md`", source)
+
+    def test_global_dsh_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.assertEqual(self.install_global(home, "dsh").returncode, 0)
+            skill = home / ".dsh" / "skills" / "workflow-plan.md"
+            first = skill.read_text()
+
+            second = self.install_global(home, "dsh")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertIn("skills/workflow-plan.md -> unchanged", second.stdout)
+            self.assertEqual(skill.read_text(), first)
+            self.assertFalse((skill.parent / "workflow-plan.md.bak").exists())
+
+    def test_dsh_dry_run_does_not_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            result = self.install(target, "dsh", "--dry-run")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertIn("skills/workflow-plan.md", result.stdout)
 
     def test_dry_run_does_not_write(self):
         with tempfile.TemporaryDirectory() as directory:

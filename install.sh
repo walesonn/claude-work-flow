@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install.sh — Install the Disciplined Workflow into a Claude Code/OpenCode repo.
+# install.sh — Install the Disciplined Workflow into a Claude Code/OpenCode/DSH repo.
 #
 # Fetches the workflow from GitHub and copies the selected runtime adapter plus
 # shared .agent-workflow state into a target repository,
@@ -14,13 +14,16 @@
 #   curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash
 #
 # Or clone and run:
-#   ./install.sh [target-repo-dir] [--platform claude|opencode|both]
+#   ./install.sh [target-repo-dir] [--platform claude|opencode|dsh|both|all]
 #                [--global | --state-only] [--force] [--dry-run] [--ref <branch|tag>]
 #
 #   target-repo-dir   Repo to install into (default: current directory).
-#   --platform        Runtime adapter to install (default: claude).
-#   --global          Install the adapter ONCE at user level (~/.claude, honouring
-#                     CLAUDE_CONFIG_DIR) instead of into a repo. Writes no project
+#   --platform        Runtime adapter(s) to install (default: claude). Accepts a
+#                     comma-separated list (e.g. claude,dsh); "both" is
+#                     claude,opencode and "all" is every adapter.
+#   --global          Install the adapter ONCE at user level (~/.claude honouring
+#                     CLAUDE_CONFIG_DIR, ~/.config/opencode, ~/.dsh honouring
+#                     DSH_HOME) instead of into a repo. Writes no project
 #                     files at all. Cannot be combined with a target directory.
 #   --state-only      Install only the project half: .agent-workflow state, the
 #                     instruction-file section, and .gitignore entries. No adapter.
@@ -42,6 +45,8 @@ MARKER_BEGIN="<!-- BEGIN claude-work-flow (managed by install.sh) -->"
 MARKER_END="<!-- END claude-work-flow (managed by install.sh) -->"
 OPENCODE_MARKER_BEGIN="<!-- BEGIN agent-work-flow for OpenCode (managed by install.sh) -->"
 OPENCODE_MARKER_END="<!-- END agent-work-flow for OpenCode (managed by install.sh) -->"
+DSH_MARKER_BEGIN="<!-- BEGIN agent-work-flow for DSH (managed by install.sh) -->"
+DSH_MARKER_END="<!-- END agent-work-flow for DSH (managed by install.sh) -->"
 
 FORCE=0
 DRY_RUN=0
@@ -78,14 +83,27 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "$PLATFORM" in
-  claude)   WANT_CLAUDE=1; WANT_OPENCODE=0 ;;
-  opencode) WANT_CLAUDE=0; WANT_OPENCODE=1 ;;
-  both)     WANT_CLAUDE=1; WANT_OPENCODE=1 ;;
-  *)
-    echo "Error: --platform must be one of: claude, opencode, both (got: $PLATFORM)" >&2
-    exit 2 ;;
-esac
+# A platform is a set, not a single choice: the three adapters share one hook core
+# and one .agent-workflow state, so any combination installs cleanly side by side.
+# "both" keeps its historical meaning (claude + opencode) so older invocations and
+# documentation keep working after DSH joined the list.
+WANT_CLAUDE=0
+WANT_OPENCODE=0
+WANT_DSH=0
+IFS=',' read -r -a REQUESTED_PLATFORMS <<< "$PLATFORM"
+for want in "${REQUESTED_PLATFORMS[@]:-}"; do
+  case "$want" in
+    claude)   WANT_CLAUDE=1 ;;
+    opencode) WANT_OPENCODE=1 ;;
+    dsh)      WANT_DSH=1 ;;
+    both)     WANT_CLAUDE=1; WANT_OPENCODE=1 ;;
+    all)      WANT_CLAUDE=1; WANT_OPENCODE=1; WANT_DSH=1 ;;
+    *)
+      echo "Error: --platform must be one of: claude, opencode, dsh, both, all" >&2
+      echo "       (or a comma-separated list of them; got: $PLATFORM)" >&2
+      exit 2 ;;
+  esac
+done
 
 # The install splits cleanly in two halves, because the workflow's code and its
 # state already resolve independently: the hooks find their own module via
@@ -120,10 +138,17 @@ TARGET="$(cd "$TARGET" && pwd)"
 if [ "$GLOBAL" -eq 1 ]; then
   CLAUDE_DEST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   OPENCODE_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+  # DSH resolves its home as $DSH_HOME, else ~/.dsh, and scans <dshHome>/skills
+  # (source "user-dsh") — note there is no ".dsh" segment inside the home itself.
+  DSH_DEST="${DSH_HOME:-$HOME/.dsh}"
 else
   CLAUDE_DEST="$TARGET/.claude"
   OPENCODE_DEST="$TARGET/.opencode"
+  # Per project DSH scans <projectRoot>/.dsh/skills (source "project-dsh"), which
+  # outranks the user-level root, so a repo copy wins over a global one.
+  DSH_DEST="$TARGET/.dsh"
 fi
+DSH_SKILLS_DEST="$DSH_DEST/skills"
 # Absolute hooks dir, baked into the global command files and settings.json so a
 # hook command never depends on the cwd or on CLAUDE_PROJECT_DIR — which points at
 # the project being worked on, never at the directory the adapter lives in.
@@ -147,6 +172,10 @@ fi
 
 if [ "$WANT_OPENCODE" -eq 1 ] && ! command -v opencode >/dev/null 2>&1; then
   echo "Warning: opencode was not found on PATH; files will be installed but runtime discovery cannot be checked." >&2
+fi
+
+if [ "$WANT_DSH" -eq 1 ] && ! command -v dsh >/dev/null 2>&1; then
+  echo "Warning: dsh was not found on PATH; skills will be installed but runtime discovery cannot be checked." >&2
 fi
 
 # ---- fetch the workflow source from GitHub ---------------------------------
@@ -210,6 +239,17 @@ if [ "$WANT_OPENCODE" -eq 1 ] && [ ! -d "$SOURCE_DIR/.opencode" ]; then
   echo "Error: fetched source has no OpenCode adapter: $SOURCE_DIR" >&2
   exit 1
 fi
+if [ "$WANT_DSH" -eq 1 ] && [ ! -d "$SOURCE_DIR/.dsh/skills" ]; then
+  echo "Error: fetched source has no DSH skills: $SOURCE_DIR" >&2
+  exit 1
+fi
+# The DSH skills carry no phase-agent copies of their own: they read
+# .claude/agents/<agent>.md and delegate its body, so that directory is part of
+# the DSH install even when the Claude Code command half is not requested.
+if [ "$WANT_DSH" -eq 1 ] && [ ! -d "$SOURCE_DIR/.claude/agents" ]; then
+  echo "Error: fetched source has no phase agents for the DSH skills: $SOURCE_DIR" >&2
+  exit 1
+fi
 
 # Only meaningful when project files are being written. A --global install writes
 # nothing into the cwd, so running it from inside the workflow checkout is fine.
@@ -229,14 +269,20 @@ if [ "$GLOBAL" -eq 1 ] && [ "$WANT_ADAPTER" -eq 1 ]; then
   STAGE_DIR="$(mktemp -d)"
   mkdir -p "$STAGE_DIR/.claude"
   cp -R "$SOURCE_DIR/.claude/hooks" "$STAGE_DIR/.claude/hooks"
-  [ "$WANT_CLAUDE" -eq 1 ] && cp -R "$SOURCE_DIR/.claude/agents" "$SOURCE_DIR/.claude/commands" "$STAGE_DIR/.claude/"
+  { [ "$WANT_CLAUDE" -eq 1 ] || [ "$WANT_DSH" -eq 1 ]; } && cp -R "$SOURCE_DIR/.claude/agents" "$STAGE_DIR/.claude/"
+  [ "$WANT_CLAUDE" -eq 1 ] && cp -R "$SOURCE_DIR/.claude/commands" "$STAGE_DIR/.claude/"
   [ "$WANT_OPENCODE" -eq 1 ] && cp -R "$SOURCE_DIR/.opencode" "$STAGE_DIR/.opencode"
-  REWRITTEN="$(STAGE_DIR="$STAGE_DIR" HOOKS_DIR="$HOOKS_DIR" python3 - <<'PY'
+  if [ "$WANT_DSH" -eq 1 ]; then
+    mkdir -p "$STAGE_DIR/.dsh"
+    cp -R "$SOURCE_DIR/.dsh/skills" "$STAGE_DIR/.dsh/skills"
+  fi
+  REWRITTEN="$(STAGE_DIR="$STAGE_DIR" HOOKS_DIR="$HOOKS_DIR" CLAUDE_DEST="$CLAUDE_DEST" python3 - <<'PY'
 import os
 from pathlib import Path
 
 stage = Path(os.environ["STAGE_DIR"])
 hooks_dir = os.environ["HOOKS_DIR"]
+claude_dest = os.environ["CLAUDE_DEST"]
 # Only the hook helper calls move. `.claude/skills/` stays project-relative: a
 # smoke-test skill names one project's credential sources and belongs to it.
 needle = "python3 .claude/hooks/"
@@ -255,10 +301,29 @@ for path in sorted(stage.rglob("*.md")):
         out.append(line)
     path.write_text("".join(out), encoding="utf-8")
     count += 1
+
+# The DSH skills additionally READ the phase agents as files (DSH has no
+# named-subagent registry), so their `.claude/agents/<agent>.md` references have
+# to name the user-level agents dir as well. This pass is confined to the staged
+# .dsh tree: Claude Code and OpenCode resolve their agents by name, so rewriting
+# the same string in their files would be wrong.
+agents_needle = ".claude/agents/"
+agents_replacement = f"{claude_dest}/agents/"
+agents_count = 0
+for path in sorted((stage / ".dsh").rglob("*.md")):
+    text = path.read_text(encoding="utf-8")
+    if agents_needle not in text:
+        continue
+    path.write_text(text.replace(agents_needle, agents_replacement), encoding="utf-8")
+    agents_count += 1
 print(count)
+print(agents_count)
 PY
 )"
-  say "Staged the global adapter: rewrote hook helper paths in $REWRITTEN command file(s)."
+  HOOK_REWRITES="$(printf '%s\n' "$REWRITTEN" | sed -n 1p)"
+  AGENT_REWRITES="$(printf '%s\n' "$REWRITTEN" | sed -n 2p)"
+  say "Staged the global adapter: rewrote hook helper paths in $HOOK_REWRITES command/skill file(s)."
+  [ "$WANT_DSH" -eq 1 ] && say "  and phase-agent paths in $AGENT_REWRITES DSH skill file(s)."
   ADAPTER_SRC="$STAGE_DIR"
 fi
 
@@ -267,6 +332,7 @@ say "  source: $SOURCE_DIR"
 if [ "$GLOBAL" -eq 1 ]; then
   say "  target: $CLAUDE_DEST (user level; no project files written)"
   [ "$WANT_OPENCODE" -eq 1 ] && say "          $OPENCODE_DEST"
+  [ "$WANT_DSH" -eq 1 ] && say "          $DSH_SKILLS_DEST"
 elif [ "$STATE_ONLY" -eq 1 ]; then
   say "  target: $TARGET (.agent-workflow state only; no adapter)"
 else
@@ -328,7 +394,10 @@ if [ "$WANT_ADAPTER" -eq 1 ]; then
 say "1. Copying runtime machinery..."
 run "mkdir -p '$HOOKS_DIR'"
 
+# The hook core is shared by every adapter. The DSH skills also need the phase
+# agents as readable files; only Claude Code consumes .claude/commands.
 CLAUDE_SUBDIRS="hooks"
+[ "$WANT_DSH" -eq 1 ] && CLAUDE_SUBDIRS="agents hooks"
 [ "$WANT_CLAUDE" -eq 1 ] && CLAUDE_SUBDIRS="agents commands hooks"
 for sub in $CLAUDE_SUBDIRS; do
   say "   $CLAUDE_DEST/$sub/"
@@ -353,6 +422,21 @@ if [ "$WANT_OPENCODE" -eq 1 ]; then
         "$OPENCODE_DEST/$sub/$f" \
         "$sub/$rel"
     done
+  done
+fi
+
+# DSH has no .claude/commands loader: each workflow command ships as a flat skill
+# file that its filesystem skill provider discovers. .dsh/README.md documents the
+# port and plays no functional role, so — like the repo README — it is not copied.
+if [ "$WANT_DSH" -eq 1 ]; then
+  say "   $DSH_SKILLS_DEST/"
+  ( cd "$ADAPTER_SRC/.dsh/skills" && find . -type f -print0 ) | \
+  while IFS= read -r -d '' f; do
+    rel="${f#./}"
+    copy_with_sidecar_backup \
+      "$ADAPTER_SRC/.dsh/skills/$f" \
+      "$DSH_SKILLS_DEST/$f" \
+      "skills/$rel"
   done
 fi
 # ensure hook scripts stay executable
@@ -663,6 +747,45 @@ EOF
   fi
 fi
 
+# ---- 5c. append DSH workflow section to AGENTS.md --------------------------
+# DSH reads AGENTS.md and CLAUDE.md in every directory from the project root down,
+# so a repo that already carries either file is covered for content — but not for
+# the DSH-specific facts: where the skills come from and that invocation is by
+# /skill token. Its own marked block states them and is skipped once present.
+if [ "$WANT_DSH" -eq 1 ] && [ "$WANT_STATE" -eq 1 ]; then
+  say "5c. Updating AGENTS.md for DSH..."
+  DST_AGENTS_DSH="$TARGET/AGENTS.md"
+  read -r -d '' DSH_BLOCK <<EOF || true
+$DSH_MARKER_BEGIN
+## Disciplined Workflow (DeepSeek Harness)
+
+Use \`/workflow-init existing\` once before the workflow in a repository. Use
+\`/workflow-plan <task>\` to create an approval-ready plan. Implementation begins
+only through \`/workflow-execute <run-id>\` after explicit human approval.
+
+Under DSH each of those commands is a skill: they come from this repo's
+\`.dsh/skills/\` or from the user-level \`\$DSH_HOME/skills\` (default
+\`~/.dsh/skills\`), and a whitespace-bounded \`/name\` token in your message invokes
+one. A skill delegates each phase by reading \`.claude/agents/<agent>.md\` and calls
+the shared hooks in \`.claude/hooks/\`. Durable task state always lives in this
+repo's \`.agent-workflow/\`. Read \`.agent-workflow/instructions.md\` before
+participating in any workflow phase.
+$DSH_MARKER_END
+EOF
+  if [ -f "$DST_AGENTS_DSH" ] && grep -qF "$DSH_MARKER_BEGIN" "$DST_AGENTS_DSH"; then
+    say "   AGENTS.md already contains the DSH workflow section — skipping"
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    if [ -f "$DST_AGENTS_DSH" ]; then
+      say "  [dry-run] would append DSH workflow section to existing AGENTS.md"
+    else
+      say "  [dry-run] would create AGENTS.md with DSH workflow section"
+    fi
+  else
+    { [ -f "$DST_AGENTS_DSH" ] && printf '\n'; printf '%s\n' "$DSH_BLOCK"; } >> "$DST_AGENTS_DSH"
+    say "   DSH workflow section appended"
+  fi
+fi
+
 # ---- 6. append .gitignore lines --------------------------------------------
 if [ "$WANT_STATE" -eq 1 ]; then
 say "6. Updating .gitignore..."
@@ -709,6 +832,10 @@ if [ "$GLOBAL" -eq 1 ]; then
       say "  - Optional check: opencode debug agent workflow-plan"
     fi
   fi
+  if [ "$WANT_DSH" -eq 1 ]; then
+    say "  - Start a new DSH session so it picks up the user-level skills in"
+    say "    $DSH_SKILLS_DEST (a project's own .dsh/skills still wins)."
+  fi
   say "  - Per repo:  $0 /path/to/repo --state-only"
   say "  - Then run:  /workflow-init existing"
   say ""
@@ -725,6 +852,9 @@ else
     if command -v opencode >/dev/null 2>&1; then
       say "  - Optional check: opencode debug agent workflow-plan"
     fi
+  fi
+  if [ "$WANT_ADAPTER" -eq 1 ] && [ "$WANT_DSH" -eq 1 ]; then
+    say "  - Start a new DSH session so it picks up .dsh/skills and .claude/agents."
   fi
   if [ "$STATE_ONLY" -eq 1 ]; then
     say "  - This repo has state only. The adapter must come from a --global install."

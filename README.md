@@ -1,12 +1,14 @@
 # Disciplined Agent Workflow
 
-A dual-runtime workflow for Claude Code and OpenCode based on the disciplined loop:
+A multi-runtime workflow for Claude Code, OpenCode, and the DeepSeek Harness (DSH)
+based on the disciplined loop:
 
 ```text
 Recap -> Plan -> Human Approval -> Execute -> Retest -> Review -> Changelog
 ```
 
-The runtime adapters live in `.claude/` and `.opencode/`. Durable task state,
+The runtime adapters live in `.claude/`, `.opencode/`, and `.dsh/` (DSH skills,
+which reuse the `.claude/` phase agents and hooks). Durable task state,
 requirements, architecture notes, verification contracts, and reports are shared
 under `.agent-workflow/`.
 
@@ -20,6 +22,11 @@ installed once at user level and each repository only needs its own
 ./install.sh --global                    # ~/.claude (honours CLAUDE_CONFIG_DIR)
 ./install.sh /path/to/repo --state-only  # per repo — no .claude/ written
 ```
+
+The same split applies to every platform. `--platform dsh --global` installs the
+skills into `~/.dsh/skills` (honours `DSH_HOME`) plus the shared
+`~/.claude/{agents,hooks}` they delegate to and call, and rewrites the helper and
+phase-agent paths inside those skills to that user-level location.
 
 `--global` writes no project files, and `--state-only` writes no adapter. The
 hooks stand down entirely in any directory without an `.agent-workflow/`, so a
@@ -52,10 +59,11 @@ remains the default for backward compatibility:
 curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash
 ```
 
-For OpenCode or both runtimes, pass installer arguments through `bash -s`:
+For another runtime, or several at once, pass installer arguments through `bash -s`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash -s -- --platform opencode
+curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash -s -- --platform dsh
 curl -fsSL https://raw.githubusercontent.com/walesonn/claude-work-flow/refs/heads/master/install.sh | bash -s -- --platform both
 ```
 
@@ -64,12 +72,15 @@ From a local checkout:
 ```bash
 ./install.sh /path/to/repo
 ./install.sh /path/to/repo --platform opencode
-./install.sh /path/to/repo --platform both --dry-run
+./install.sh /path/to/repo --platform dsh
+./install.sh /path/to/repo --platform claude,dsh
+./install.sh /path/to/repo --platform all --dry-run
 ```
 
-The installer accepts `--platform claude|opencode|both`, `--global`,
-`--state-only`, `--force`, `--dry-run`, and `--ref <branch|tag>`. It safely
-refreshes managed adapter files and shared hook scripts while preserving
+The installer accepts `--platform claude|opencode|dsh|both|all` (or a
+comma-separated list of the individual names; `both` stays `claude,opencode`),
+`--global`, `--state-only`, `--force`, `--dry-run`, and `--ref <branch|tag>`. It
+safely refreshes managed adapter files and shared hook scripts while preserving
 project-owned workflow configuration and context.
 
 - Replaced managed files are backed up beside the original as `<file>.bak`.
@@ -78,8 +89,13 @@ project-owned workflow configuration and context.
   but rewrites of a file you already have need `--force`, which backs up the
   original first.
 - `.claude/settings.json` is merged only when the Claude adapter is selected.
+- `--platform dsh` installs `.dsh/skills/` (ten `/workflow-*` skills) plus the
+  `.claude/agents/` and `.claude/hooks/` they read and call — but no
+  `.claude/commands/` and no `settings.json`. `.dsh/README.md` documents the port
+  and is never copied.
 - `CLAUDE.md` and/or `AGENTS.md` receive marked workflow sections without
-  replacing existing project instructions.
+  replacing existing project instructions. The DSH section is its own marked block
+  in `AGENTS.md`.
 - `.agent-workflow/config.yml` gains missing shipped keys without overwriting
   project values.
 - `.gitignore` receives the workflow runtime entries idempotently.
@@ -134,13 +150,21 @@ mid-run.
 .opencode/agents/      OpenCode phase agents
 .opencode/commands/    OpenCode slash commands
 .opencode/plugins/     OpenCode event adapter and Playwright configuration
+.dsh/skills/           DSH skills — the DSH form of the slash commands
 ```
 
-Under a `--global` install the three adapter directories move to
-`~/.claude/{agents,commands,hooks}` and `~/.config/opencode/`, and
-`.agent-workflow/` stays in every project. Nothing else changes: the hooks find
-their own module relative to themselves and their run state relative to the
-project.
+DSH has no command loader and no named-subagent registry, so each command ships as
+a skill that reads its phase agent from `.claude/agents/` and calls the same
+`.claude/hooks/` helpers. Installing `--platform dsh` therefore installs
+`.claude/agents/` and `.claude/hooks/` with it.
+
+Under a `--global` install the adapter directories move to
+`~/.claude/{agents,commands,hooks}`, `~/.config/opencode/`, and `~/.dsh/skills/`
+(`$DSH_HOME/skills` when set), and `.agent-workflow/` stays in every project.
+Nothing else changes: the hooks find their own module relative to themselves and
+their run state relative to the project. The staged copy of the DSH skills has its
+`.claude/hooks/` and `.claude/agents/` references rewritten to that user-level
+path, because a skill body is read in the project's cwd, not next to the skill.
 
 ### Where the install lives
 
@@ -150,7 +174,8 @@ anywhere the runtime looks for it:
 - **Code** — phase agents, commands, and the `.claude/hooks/` scripts. The hooks
   locate their own shared module through `__file__` and the shell wrapper locates
   `workflow-guard.py` through `BASH_SOURCE`, so this half works from a repo's
-  `.claude/`/`.opencode/` or from the user-level config dir (`install.sh --global`).
+  `.claude/`/`.opencode/`/`.dsh/` or from the user-level config dir
+  (`install.sh --global`).
 - **State** — `.agent-workflow/`, always in the project being worked on. The hooks
   read it from `CLAUDE_PROJECT_DIR` (falling back to the cwd), which is the project,
   never the directory the code lives in.

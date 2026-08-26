@@ -38,6 +38,32 @@ import workflow_scope  # noqa: E402  (path setup must precede this import)
 
 WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit"})
 
+# Claude Code sends capitalized tool names ("Read", "Bash"); DSH sends lowercase
+# ones ("read", "bash") through the same Claude-Code PreToolUse payload shape.
+# Canonicalizing here keeps every rule below harness-agnostic, so this guard
+# enforces identically under either harness. An unrecognized name maps to itself
+# and falls through to check()'s no-op tail.
+TOOL_ALIASES = {
+    "read": "Read",
+    "read_image": "Read",
+    "edit": "Edit",
+    "write": "Write",
+    "notebook_edit": "NotebookEdit",
+    "bash": "Bash",
+    "grep": "Grep",
+    "glob": "Glob",
+}
+
+# Tools that name a directory to search rather than a single file to open.
+SEARCH_TOOLS = frozenset({"Grep", "Glob"})
+
+# Candidate file words inside an opaque shell command. A heuristic, NOT a
+# boundary: Bash hands the hook one unparsed string, so an obfuscated read
+# ("cat .en''v", "base64 .env", any interpreter) can still slip past. This
+# closes the ordinary "cat .env" case. A secret that must be unreadable belongs
+# outside this process's uid, not behind a string match.
+_SHELL_WORD = re.compile(r"[A-Za-z0-9_.~/*?\[\]-]+")
+
 DESTRUCTIVE_COMMAND = re.compile(
     r"(^|[\s;|&])("
     r"git\s+(push|reset|clean|checkout|restore|commit|rebase|merge)"
@@ -84,9 +110,18 @@ def deny(reason):
     raise SystemExit(0)
 
 
+def protected_word_in_command(scope_root, command):
+    """First word in `command` naming a protected path, else None."""
+    for word in _SHELL_WORD.findall(command):
+        if workflow_scope.is_protected(scope_root, word):
+            return word
+    return None
+
+
 def check(event):
     """Apply the guard rules. Returns normally to allow; calls deny() to block."""
-    tool_name = event.get("tool_name") or ""
+    raw_tool_name = event.get("tool_name") or ""
+    tool_name = TOOL_ALIASES.get(raw_tool_name, raw_tool_name)
     tool_input = event.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = {}
@@ -101,28 +136,42 @@ def check(event):
 
     is_write = tool_name in WRITE_TOOLS
     is_read = tool_name == "Read"
-    path_value = tool_input.get("file_path") if is_write or is_read else ""
+    is_search = tool_name in SEARCH_TOOLS
+    if is_search:
+        path_value = tool_input.get("path")
+    elif is_write or is_read:
+        path_value = tool_input.get("file_path")
+    else:
+        path_value = ""
     path_value = path_value if isinstance(path_value, str) else ""
 
     # 1. Protected paths, for reads as well as writes: these files hold secrets,
     #    so the workflow must not copy their contents into a transcript either.
     #    In a monorepo, scope_root points at the active child, so that child's
     #    own config.yml governs its protected paths.
-    if (is_write or is_read) and workflow_scope.is_protected(scope.scope_root, path_value):
+    if (is_write or is_read or is_search) and workflow_scope.is_protected(scope.scope_root, path_value):
         deny(
             "This path matches protected_paths in .agent-workflow/config.yml and "
             "may not be read or modified by the workflow."
         )
 
-    # A read that is not protected is never subject to the write rules below.
-    if is_read:
+    # A read or search that is not protected is never subject to the write rules below.
+    if is_read or is_search:
         return
 
     # 2. Shell commands. Bash is never subject to the write rules below.
     if tool_name == "Bash":
         command = tool_input.get("command")
-        if isinstance(command, str) and DESTRUCTIVE_COMMAND.search(command):
-            deny("Workflow guard blocked a destructive, remote, or unreviewed shell command.")
+        if isinstance(command, str):
+            if DESTRUCTIVE_COMMAND.search(command):
+                deny("Workflow guard blocked a destructive, remote, or unreviewed shell command.")
+            word = protected_word_in_command(scope.scope_root, command)
+            if word:
+                deny(
+                    f"This command references '{word}', which matches a protected "
+                    "path in .agent-workflow/config.yml and may not be read or "
+                    "modified by the workflow."
+                )
         return
 
     if not is_write:

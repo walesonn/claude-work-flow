@@ -122,6 +122,42 @@ class WorkflowGuardIntegrationTests(unittest.TestCase):
         self.assertEqual(allowed.returncode, 0)
         self.assertEqual(allowed.stdout, "")
 
+    def test_dsh_lowercase_tool_names_are_enforced(self):
+        """DSH sends lowercase tool names; Claude Code sends capitalized ones.
+
+        Both harnesses deliver the same PreToolUse payload shape, so a name the
+        guard does not recognize silently allows the call. That is exactly how
+        this guard was inert under DSH, so pin both spellings.
+        """
+        self.write_state(phase="execute", approved_files=["src/app.js"])
+
+        for tool, args in (
+            ("read", {"file_path": ".env"}),
+            ("read_image", {"file_path": ".env"}),
+            ("write", {"file_path": ".env"}),
+            ("edit", {"file_path": ".env"}),
+            # A search rooted inside a protected tree. Note the builtin pattern
+            # is "secrets/**", which fnmatch does NOT match against the bare
+            # directory "secrets" — only against paths under it. Listing the
+            # directory itself is therefore allowed; reading anything in it is not.
+            ("glob", {"path": "secrets/nested"}),
+            ("grep", {"path": "secrets/nested"}),
+        ):
+            with self.subTest(tool=tool):
+                self.assert_denied(self.call(tool, args), "protected_paths")
+
+        # Bash hands the guard one opaque string; the ordinary read must still fail.
+        for command in ("cat .env", "base64 .env", "cp .env /tmp/x"):
+            with self.subTest(command=command):
+                self.assert_denied(self.call("bash", {"command": command}), "protected path")
+
+        self.assert_denied(self.call("bash", {"command": "git push origin main"}), "destructive")
+
+        # Lowercase names must not over-block ordinary work.
+        allowed = self.call("read", {"file_path": "src/app.js"})
+        self.assertEqual(allowed.returncode, 0)
+        self.assertEqual(allowed.stdout, "")
+
     def test_uninitialized_project_is_left_alone(self):
         """A user-level install sees every repository, not only workflow ones."""
         with tempfile.TemporaryDirectory() as plain:
