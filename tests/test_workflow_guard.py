@@ -102,6 +102,33 @@ class WorkflowGuardIntegrationTests(unittest.TestCase):
         denied = self.call("Write", {"file_path": "CHANGELOG.md"})
         self.assert_denied(denied, "may write only")
 
+    def test_repair_plans_as_an_artifact_but_never_patches_source(self):
+        """`/workflow-repair` needs no guard loosening: it only writes artifacts.
+
+        A repair is planned inside the failed run, so the flow must be able to
+        write `repair-plan-<n>.md` and archive the failed pass under
+        `attempts/<n>/`. It must still be unable to touch source: the fix waits
+        for a new approval, which is the whole point of the repair phase.
+        """
+        self.write_state(
+            phase="repair",
+            repair_attempt=0,
+            active_plan="plan.md",
+            approved_files=["src/approved.js"],
+        )
+
+        for artifact in (
+            ".agent-workflow/runs/run-1/repair-plan-1.md",
+            ".agent-workflow/runs/run-1/attempts/1/retest.json",
+            ".agent-workflow/runs/run-1/state.json",
+        ):
+            allowed = self.call("Write", {"file_path": artifact})
+            self.assertEqual(allowed.stdout, "", artifact)
+
+        # Approved during the previous pass is not approval to patch now.
+        denied = self.call("Edit", {"file_path": "src/approved.js"})
+        self.assert_denied(denied, "Re-plan and obtain new approval")
+
     def test_destructive_commands_and_protected_paths_are_always_blocked(self):
         self.write_state(phase="execute", approved_files=[".env"])
         protected = self.call("Write", {"file_path": ".env"})

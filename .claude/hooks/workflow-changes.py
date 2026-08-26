@@ -87,7 +87,20 @@ def ignored(path):
     return path == ".agent-workflow/runs" or path.startswith(".agent-workflow/runs/")
 
 
-def snapshot(repo, run_dir):
+def snapshot(repo, run_dir, if_absent=False):
+    """Record the pre-run worktree state as `baseline.json`.
+
+    With `if_absent`, an existing baseline is left untouched. A run may execute
+    more than once — an in-run repair pass re-enters Execute after its own
+    approval — and by then the run's earlier edits are already in the worktree.
+    Re-snapshotting would file them under `pre_existing_changes`, so `compare`
+    would report them as preserved third-party work instead of this run's own,
+    and the changelog would describe only the last pass. One baseline per run
+    keeps attribution anchored to the moment before the run started.
+    """
+    output = run_dir / "baseline.json"
+    if if_absent and output.is_file():
+        return
     entries = status(repo)
     files = {
         path: {"status": code, "fingerprint": fingerprint(repo, path)}
@@ -104,7 +117,6 @@ def snapshot(repo, run_dir):
         "head": run_git(repo, "rev-parse", "HEAD").decode().strip(),
         "pre_existing_changes": files,
     }
-    output = run_dir / "baseline.json"
     output.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -158,20 +170,33 @@ def compare(repo, run_dir, state_path):
     )
 
 
+USAGE = (
+    "usage: workflow-changes.py snapshot REPOSITORY_ROOT RUN_DIR [--if-absent]"
+    " | compare REPOSITORY_ROOT RUN_DIR STATE_JSON"
+)
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in {"snapshot", "compare"}:
-        fail("usage: workflow-changes.py snapshot|compare REPOSITORY_ROOT RUN_DIR [STATE_JSON]")
-    if (argv[1] == "snapshot" and len(argv) != 4) or (argv[1] == "compare" and len(argv) != 5):
-        fail("usage: workflow-changes.py snapshot|compare REPOSITORY_ROOT RUN_DIR [STATE_JSON]")
-    action, repo, run_dir = argv[1], Path(argv[2]), Path(argv[3])
+        fail(USAGE)
+    action = argv[1]
+    rest = argv[2:]
+    if_absent = False
+    if action == "snapshot":
+        if "--if-absent" in rest:
+            if_absent = True
+            rest = [item for item in rest if item != "--if-absent"]
+        if len(rest) != 2:
+            fail(USAGE)
+    elif len(rest) != 3:
+        fail(USAGE)
+    repo, run_dir = Path(rest[0]), Path(rest[1])
     if not repo.is_dir() or not run_dir.is_dir():
         fail("repository root and run directory must exist")
     if action == "snapshot":
-        snapshot(repo, run_dir)
+        snapshot(repo, run_dir, if_absent=if_absent)
         return
-    if len(argv) != 5:
-        fail("compare requires a state JSON path")
-    compare(repo, run_dir, Path(argv[4]))
+    compare(repo, run_dir, Path(rest[2]))
 
 
 if __name__ == "__main__":

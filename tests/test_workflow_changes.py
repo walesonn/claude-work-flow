@@ -103,6 +103,57 @@ class ChangeAttributionTests(unittest.TestCase):
         self.assertEqual(manifest["pre_existing_changes_preserved"], ["src/app.ts"])
         self.assertEqual(manifest["unexpected_changes"], [])
 
+    def test_if_absent_keeps_the_first_baseline_of_the_run(self):
+        """A repair pass re-enters Execute; the run keeps its original baseline."""
+        original = (self.run_dir / "baseline.json")
+        self.snapshot()
+        first = original.read_bytes()
+
+        # Pass 1 of the run edits an approved file.
+        (self.child / "src" / "app.ts").write_text("pass one\n")
+
+        result = self.changes(
+            "snapshot", str(self.child), str(self.run_dir), "--if-absent"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(original.read_bytes(), first)
+
+    def test_repair_pass_still_attributes_the_earlier_pass(self):
+        """Without one baseline per run, pass-1 files vanish from the changelog."""
+        self.snapshot()
+        (self.child / "src" / "app.ts").write_text("pass one\n")
+
+        # The repair pass re-enters Execute, then touches a different file.
+        self.changes("snapshot", str(self.child), str(self.run_dir), "--if-absent")
+        (self.child / "src" / "fix.ts").write_text("pass two\n")
+
+        manifest = self.compare(["src/app.ts", "src/fix.ts"])
+        self.assertEqual(
+            sorted(item["path"] for item in manifest["workflow_changed"]),
+            ["src/app.ts", "src/fix.ts"],
+        )
+        self.assertEqual(manifest["pre_existing_changes_preserved"], [])
+        self.assertEqual(manifest["unexpected_changes"], [])
+
+    def test_snapshot_without_if_absent_still_overwrites(self):
+        self.snapshot()
+        (self.child / "src" / "app.ts").write_text("later\n")
+
+        self.assertEqual(
+            self.changes("snapshot", str(self.child), str(self.run_dir)).returncode, 0
+        )
+        baseline = json.loads((self.run_dir / "baseline.json").read_text())
+        self.assertEqual(list(baseline["pre_existing_changes"]), ["src/app.ts"])
+
+    def test_if_absent_is_rejected_for_compare(self):
+        state = self.run_dir / "state.json"
+        state.write_text(json.dumps({"approved_files": []}))
+        result = self.changes(
+            "compare", str(self.child), str(self.run_dir), str(state), "--if-absent"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("usage:", result.stderr)
+
     def test_standalone_repository_is_unaffected(self):
         standalone = Path(self.temp.name) / "solo"
         (standalone / "src").mkdir(parents=True)

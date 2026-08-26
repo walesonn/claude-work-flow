@@ -123,7 +123,15 @@ class InstallerPlatformTests(unittest.TestCase):
             skills = target / ".dsh/skills"
             self.assertTrue((skills / "workflow-plan.md").is_file())
             self.assertTrue((skills / "workflow-mono-execute.md").is_file())
-            self.assertEqual(len(list(skills.glob("*.md"))), 10)
+            self.assertTrue((skills / "workflow-repair.md").is_file())
+            # Derived from the source tree so adding a skill does not need a
+            # hand-edited count here; README.md is excluded below.
+            shipped = {
+                path.name
+                for path in (ROOT / ".dsh" / "skills").glob("*.md")
+                if path.name != "README.md"
+            }
+            self.assertEqual({p.name for p in skills.glob("*.md")}, shipped)
             # DSH has no named-subagent registry: the skills read the phase agents
             # as files, so those ship even though the Claude Code half does not.
             self.assertTrue((target / ".claude/agents/workflow-plan.md").is_file())
@@ -474,16 +482,29 @@ class InstallerPlatformTests(unittest.TestCase):
             self.assertTrue(resolved["tools"]["apply_patch"])
             self.assertFalse(resolved["tools"]["task"])
 
-            config = subprocess.run(
-                ["opencode", "debug", "config"],
-                cwd=target,
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=30,
-            )
+            # Redirect to a file rather than capturing a pipe. `opencode debug
+            # config` embeds every command body, and once that dump passes
+            # 64 KiB the process exits before flushing the tail to a pipe, so
+            # capture_output() yields truncated JSON while a file redirect gets
+            # all of it. The bug is in opencode's stdout flushing, not in the
+            # adapter, and this test is here to prove opencode can resolve our
+            # config — so read it the way that measures that.
+            dump = target / "opencode-config.json"
+            with dump.open("w") as handle:
+                config = subprocess.run(
+                    ["opencode", "debug", "config"],
+                    cwd=target,
+                    text=True,
+                    stdout=handle,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=30,
+                )
             self.assertEqual(config.returncode, 0, config.stderr)
-            resolved_config = json.loads(config.stdout)
+            resolved_config = json.loads(dump.read_text())
+            self.assertEqual(
+                resolved_config["command"]["workflow-repair"]["agent"], "build"
+            )
             self.assertEqual(resolved_config["command"]["workflow-plan"]["agent"], "build")
             self.assertIn("playwright", resolved_config["mcp"])
 

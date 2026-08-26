@@ -127,9 +127,20 @@ you actually use before your first real run.
 
 ```
 recap → plan → [APPROVAL GATE] → execute → retest → review → changelog → complete
-                                              ↓ fail / blocked / repair-required
-                                           repair  (needs a NEW plan + approval)
+                     ↑                        ↓ fail / repair-required
+                     └────── repair ←─────────┘
+              /workflow-repair <run-id>   — same run, reuses recap.md,
+                                            scoped plan, NEW approval
+
+                                          ↓ blocked  (verification could not run)
+                             /workflow-resume <run-id> re-runs retest in place
+                             once the prerequisite exists — no new plan, no new approval
 ```
+
+`repair` is a branch, not a dead end: the run stays the same run. `/workflow-repair` reuses
+that run's `recap.md`, archives the failed pass under `attempts/<n>/`, and produces a
+`repair-plan-<n>.md` scoped to the recorded failures, which you approve on its own before
+Execute runs again. `repair.max_attempts` (default `2`) bounds the cycles.
 
 The allowed phases and statuses are defined in `.agent-workflow/run-state.schema.json`.
 
@@ -142,7 +153,9 @@ The allowed phases and statuses are defined in `.agent-workflow/run-state.schema
    review → changelog automatically.
 
 Anytime: `/workflow-status <run-id>` (read-only summary) and
-`/workflow-resume <run-id>` (do only the safe next action).
+`/workflow-resume <run-id>` (do only the safe next action). If retest or review fails:
+4. `/workflow-repair <run-id>` — plans the fix inside the same run and stops at a fresh
+   approval gate. Then `/workflow-execute <run-id>` again.
 
 ### What is a "run"?
 
@@ -203,10 +216,23 @@ implementation (`.agent-workflow/instructions.md`, rule #3).
 ### What happens when tests fail?
 
 The run moves to the `repair` phase, the failures are saved to `repair.md`, and it
-**stops** — no changelog, no "complete." You cannot patch in place. Repair changes scope,
-so it requires a brand-new plan and a fresh approval via `/workflow-plan` again
-(`.claude/commands/workflow-execute.md`; instructions rule #4). `/workflow-resume` will
-guide you to create that repair plan.
+**stops** — no changelog, no "complete." You still cannot patch in place: a repair changes
+scope, so it needs its own plan and its own approval (instructions rule #4).
+
+What it does *not* need is a whole new run. `/workflow-repair <run-id>` stays inside the
+failed run: it reuses that run's `recap.md` (Recap is **not** re-run), copies the failed
+pass's `execution.md`, `retest.json`, `review.md`, `changed-files.json`, `repair.md`, and
+plan into `attempts/<n>/`, then asks the plan agent for a `repair-plan-<n>.md` scoped to
+the recorded failures only — every file in its table justified by a specific failure. It
+rebuilds `approved_files` from that table, re-attaches the verification contract (which may
+add checks but may never drop the one that failed), and parks the run at
+`approval` / `awaiting-human-approval` with `repair_attempt` incremented. You review that
+plan and run `/workflow-execute <run-id>` again if you approve it.
+
+The run keeps its single `baseline.json`, so the final `changed-files.json` and changelog
+describe everything the run changed, not just the last pass. `repair.max_attempts`
+(default `2`) caps the cycles: past it, the run really does need re-planning from scratch
+via `/workflow-plan`.
 
 ### What is "blocked" and how is it different from "fail"?
 
@@ -217,6 +243,17 @@ guide you to create that repair plan.
 Crucially, **`blocked` never counts as a pass** (`.claude/agents/workflow-retest.md`;
 instructions rule #4). This is the most common outcome when `project-profile.json`
 commands are still `null`.
+
+But `blocked` is not a repair, and it costs you nothing but the missing prerequisite. The
+code is untouched and already approved, so there is no new scope to approve. Fill in the
+`null` command, set `verification.base_url`, or write the `smoke-login` skill — you do
+that yourself; the guard keeps the model out of those files mid-verification — then run
+`/workflow-resume <run-id>` and **retest re-runs in place, with no new plan and no new
+approval**. Resume allows that only when `changed-files.json` shows no
+`unexpected_changes`, its `workflow_changed` set is unchanged from the blocked pass, and
+nothing outside `config.yml`, `project-profile.json`, and
+`.claude/skills/smoke-login/SKILL.md` was edited. If a source file changed, it is a repair
+instead — go to `/workflow-repair`. A blocked attempt does not consume a repair attempt.
 
 ### When does a real browser (Playwright) check run?
 
@@ -587,9 +624,11 @@ evolves and fill in real `project-profile.json` commands before starting serious
 - `/workflow-status <run-id>` — read-only summary: phase/status, approved scope,
   verification, review, changelog, and the next safe action.
 - `/workflow-resume <run-id>` — inspects the run and does *only* the safe next step: shows
-  the plan if awaiting approval, starts a repair plan if in `repair`, names the missing
-  prerequisite if `blocked`, or continues an interrupted read-only phase after confirming
-  no source changed.
+  the plan if awaiting approval, points you at `/workflow-repair` if in `repair`, names the
+  missing prerequisite if `blocked` and re-runs retest in place once it exists, or continues
+  an interrupted read-only phase after confirming no source changed.
+- `/workflow-repair <run-id>` — for a run in `repair`: plans the fix inside that same run,
+  reusing its recap, and stops at a fresh approval gate.
 
 ### What are the config knobs I can tune?
 
@@ -606,6 +645,9 @@ In `.agent-workflow/config.yml`:
 - `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` and
   `mono_plan` ship with `[atlassian]`; the remaining phase lists are empty. See "Can a
   phase use an MCP server?".
+- `repair.max_attempts` (default `2`) — how many in-run repair passes one run may take
+  before a brand-new run is required. Each pass still needs its own approval; this only
+  bounds the loop. See "What happens when tests fail?".
 - `protected_paths` — globs the workflow refuses to modify.
 
 Smoke-test login is deliberately **not** a config knob: write

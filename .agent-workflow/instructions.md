@@ -34,7 +34,7 @@ Each run has `.agent-workflow/runs/<run-id>/state.json`, validated against `run-
 }
 ```
 
-Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `repair`, `changelog`, and `complete`.
+Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `repair`, `changelog`, and `complete`. Two optional fields track in-run repair: `active_plan`, the run-relative name of the plan currently approved or under approval (absent means `plan.md`), and `repair_attempt`, the number of repair passes completed (absent means `0`). The `repair` phase is not terminal — it is the point at which a run waits for a scoped repair plan and a fresh approval.
 
 ## Artifact Names
 
@@ -47,15 +47,21 @@ Allowed phases are `recap`, `plan`, `approval`, `execute`, `retest`, `review`, `
 - `retest.json`: structured verification result.
 - `review.md`: independent review.
 - `repair.md`: failures requiring a new approved repair plan.
+- `repair-plan-<n>.md`: the approval-ready plan for in-run repair pass `n`.
+- `attempts/<n>/`: the artifacts of the pass that failed before repair pass `n` — its plan, `execution.md`, `retest.json`, `review.md`, `changed-files.json`, and `repair.md`. Copied, never moved: a failed pass's evidence stays for the life of the run.
 - `tool-events.jsonl`: hook audit trail.
+
+`baseline.json` is written once per run, before its first Execute, and an in-run repair pass must not overwrite it (`workflow-changes.py snapshot --if-absent`). Attribution is measured against the state of the worktree before the run began, so `changed-files.json` and the changelog cover every pass rather than only the last one.
 
 ## Approval
 
-Only an explicit user approval for a named run permits a transition from `approval` to `execute`. A repair changes scope and therefore requires a new plan and approval.
+Only an explicit user approval for a named run permits a transition from `approval` to `execute`. A repair changes scope and therefore requires a new plan and a new approval — but not a new run. `/workflow-repair <run-id>` plans the repair inside the failed run: it reuses that run's `recap.md` (Recap is not re-run), archives the failed pass under `attempts/<n>/`, writes `repair-plan-<n>.md`, replaces `approved_files` from that plan's Files table, re-attaches its verification contract, and returns the run to `approval` / `awaiting-human-approval` with `repair_attempt` incremented and `active_plan` naming the repair plan. A run's earlier approval never carries over to a repair pass, a repair contract may add checks but never drop one from the contract it failed, and `repair.max_attempts` in `config.yml` bounds how many times one run may cycle `repair` → `approval` → `execute` before a genuinely new run is required. Because no run is created, rule 11's single-active-run mutex and `.agent-workflow/current-run` are untouched.
+
+`blocked` is not a repair and consumes no attempt. It means required verification could not run — a `null` command in `project-profile.json`, a `null` `verification.base_url`, an absent `smoke-login` skill — so the diff is unchanged and there is no new scope to approve. Once a human supplies the missing prerequisite, `/workflow-resume` re-runs Retest in place with no new plan and no new approval, provided `changed-files.json` reports no `unexpected_changes`, its `workflow_changed` set is unchanged from the blocked pass, and nothing outside `config.yml`, `project-profile.json`, and `.claude/skills/smoke-login/SKILL.md` was edited. A source change makes it a repair instead. Rule 4 stands throughout: re-running a check is not the same as passing it.
 
 ## Change Attribution
 
-Before Execute, the coordinator writes `baseline.json`. After Execute, it writes
+Before a run's first Execute, the coordinator writes `baseline.json`, and a repair pass re-entering Execute leaves it alone. After Execute, it writes
 `changed-files.json`, which separates work caused by the run from changes that were
 already present in the worktree. Retest and Review must fail a run containing an
 `unexpected_changes` entry. Changelog entries may describe only `workflow_changed`.

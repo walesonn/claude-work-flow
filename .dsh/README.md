@@ -1,6 +1,6 @@
 # DeepSeek Harness port
 
-DSH equivalent of `.claude/commands/`. Ten user-invocable **skills** — DSH has no
+DSH equivalent of `.claude/commands/`. Eleven user-invocable **skills** — DSH has no
 `.claude/commands` loader, so each command is ported to a flat skill file that DSH's
 filesystem skill provider discovers under `<projectRoot>/.dsh/skills` (rank 100).
 
@@ -10,6 +10,7 @@ filesystem skill provider discovers under `<projectRoot>/.dsh/skills` (rank 100)
 | `/workflow-plan` | `.dsh/skills/workflow-plan.md` |
 | `/workflow-execute` | `.dsh/skills/workflow-execute.md` |
 | `/workflow-resume` | `.dsh/skills/workflow-resume.md` |
+| `/workflow-repair` | `.dsh/skills/workflow-repair.md` |
 | `/workflow-status` | `.dsh/skills/workflow-status.md` |
 | `/workflow-mono-init` | `.dsh/skills/workflow-mono-init.md` |
 | `/workflow-mono-plan` | `.dsh/skills/workflow-mono-plan.md` |

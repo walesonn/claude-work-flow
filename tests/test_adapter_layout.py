@@ -126,6 +126,10 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
                 "workflow-plan.md",
                 "workflow-execute.md",
                 "workflow-resume.md",
+                # A repair re-enters Execute, so it needs the same enclosing-run
+                # gate: a monorepo parent may have claimed this project while the
+                # run sat in `repair`.
+                "workflow-repair.md",
             ):
                 path = ROOT / runtime / "commands" / name
                 with self.subTest(command=str(path.relative_to(ROOT))):
@@ -147,6 +151,7 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
         for name in (
             "workflow-plan.md",
             "workflow-execute.md",
+            "workflow-repair.md",
             "workflow-mono-plan.md",
             "workflow-mono-execute.md",
         ):

@@ -57,6 +57,17 @@
     "approved_at": {
       "type": "string"
     },
+    "active_plan": {
+      "description": "Run-relative name of the plan currently approved or under approval. Absent means plan.md. An in-run repair pass sets it to its repair-plan-<n>.md so Execute, Review, and Changelog all judge the plan that was actually approved.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\.\\.)[^\\n]+$"
+    },
+    "repair_attempt": {
+      "description": "In-run repair passes completed. Absent or 0 means the run has never been repaired. Bounded by repair.max_attempts in config.yml; past the cap a fresh run is required.",
+      "type": "integer",
+      "minimum": 0
+    },
     "completed_at": {
       "type": "string"
     },

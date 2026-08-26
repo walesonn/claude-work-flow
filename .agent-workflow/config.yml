@@ -66,5 +66,16 @@ mcp:
   retest: []
   review: []
   changelog: []
+# In-run repair. A failed run does not need a brand-new run: `/workflow-repair <run-id>`
+# reuses that run's recap, plans only the fix for the recorded failures, and stops at a
+# FRESH approval gate. Every pass is still approved by a human on its own — this bounds
+# only how many times one run may cycle repair -> approval -> execute before you have to
+# start over with `/workflow-plan`. It is the valve against an endless patch loop; a run
+# that cannot be fixed in this many passes needs re-planning, not another attempt.
+# A `blocked` run is not a repair and does not consume an attempt: required verification
+# could not run, so `/workflow-resume` re-runs Retest in place once the missing
+# prerequisite exists, with no new plan and no new approval.
+repair:
+  max_attempts: 2
 protected_paths:
   - .env

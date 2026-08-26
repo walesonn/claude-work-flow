@@ -121,6 +121,15 @@ Command names and durable artifacts are identical in both runtimes:
 /workflow-status <run-id>
 ```
 
+If Retest or Review fails, the run does not have to start over. `/workflow-repair
+<run-id>` plans the fix inside that same run — reusing its recap, archiving the
+failed pass under `attempts/<n>/` — and stops at a fresh approval gate, so a
+repair costs one scoped approval instead of a whole new run. A `blocked` run
+needs even less: required verification could not run, so once you supply the
+missing prerequisite `/workflow-resume <run-id>` re-runs Retest in place with no
+new plan and no new approval. `repair.max_attempts` in `config.yml` (default `2`)
+bounds how many times one run may cycle before re-planning is required.
+
 For a greenfield project, start with `/workflow-init new`, complete
 `.agent-workflow/requirements/requirements.md`, then use `/workflow-plan` to
 create and approve architecture before implementation.
@@ -136,7 +145,8 @@ Only one workflow run may be active from a repository root at a time. In
 monorepos, parent orchestration executes children sequentially through one
 `active_child`; it does not provide child-scoped or file-scoped concurrent
 locking. Because a child's `current-run` marker cannot see a run above it,
-`/workflow-plan`, `/workflow-execute`, and `/workflow-resume` also check the
+`/workflow-plan`, `/workflow-execute`, `/workflow-resume`, and `/workflow-repair`
+also check the
 enclosing directories and refuse to start while an ancestor repository is
 mid-run.
 
