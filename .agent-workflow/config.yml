@@ -39,7 +39,7 @@ skills:
   recap: []
   plan: []
   execute: [] # e.g. [simplify, dataviz]  <- recommended place for skills
-  retest: []
+  retest: [open-pencil]
   review: []
   changelog: []
 # Per-phase allowlist of MCP servers each phase may call. Read-only tools only: repository
@@ -50,7 +50,8 @@ skills:
 # which ship with the workflow.
 #
 # This checkout opts both planning phases into Atlassian, and `plan` additionally into
-# claude-design. Their agent definitions expose only named read tools; every mutation tool
+# claude-design. `plan`, `mono_plan`, `execute`, and `retest` also read the design canvas
+# through open-pencil: 42 named read tools, with all 67 mutating tools explicitly denied. Their agent definitions expose only named read tools; every mutation tool
 # and every unknown future tool remains denied. `retest`'s Playwright access is built into
 # that agent and needs no entry here.
 #
@@ -60,10 +61,10 @@ skills:
 # below is a test failure rather than a silent capability.
 mcp:
   recap: []
-  plan: [atlassian, claude-design]
-  mono_plan: [atlassian]
-  execute: []
-  retest: []
+  plan: [atlassian, open-pencil]
+  mono_plan: [atlassian, open-pencil]
+  execute: [open-pencil]
+  retest: [open-pencil]
   review: []
   changelog: []
 # In-run repair. A failed run does not need a brand-new run: `/workflow-repair <run-id>`
