@@ -38,6 +38,48 @@ permission:
   "atlassian_fetch": allow
   "atlassian_searchAtlassian": allow
   "atlassian_fetchAtlassian": allow
+  "open-pencil_analyze_clusters": allow
+  "open-pencil_analyze_colors": allow
+  "open-pencil_analyze_overlaps": allow
+  "open-pencil_analyze_spacing": allow
+  "open-pencil_analyze_typography": allow
+  "open-pencil_calc": allow
+  "open-pencil_describe": allow
+  "open-pencil_design_to_component_map": allow
+  "open-pencil_design_to_tokens": allow
+  "open-pencil_diff_jsx": allow
+  "open-pencil_diff_show": allow
+  "open-pencil_find_nodes": allow
+  "open-pencil_find_variables": allow
+  "open-pencil_get_codegen_prompt": allow
+  "open-pencil_get_collection": allow
+  "open-pencil_get_components": allow
+  "open-pencil_get_current_page": allow
+  "open-pencil_get_font_status": allow
+  "open-pencil_get_jsx": allow
+  "open-pencil_get_node": allow
+  "open-pencil_get_page_tree": allow
+  "open-pencil_get_selection": allow
+  "open-pencil_get_variable": allow
+  "open-pencil_list_available_fonts": allow
+  "open-pencil_list_collections": allow
+  "open-pencil_list_documents": allow
+  "open-pencil_list_fonts": allow
+  "open-pencil_list_libraries": allow
+  "open-pencil_list_pages": allow
+  "open-pencil_list_variables": allow
+  "open-pencil_node_ancestors": allow
+  "open-pencil_node_bindings": allow
+  "open-pencil_node_bounds": allow
+  "open-pencil_node_children": allow
+  "open-pencil_node_tree": allow
+  "open-pencil_open_file": allow
+  "open-pencil_page_bounds": allow
+  "open-pencil_path_get": allow
+  "open-pencil_query_nodes": allow
+  "open-pencil_render": allow
+  "open-pencil_search_icons": allow
+  "open-pencil_viewport_get": allow
 ---
 
 You are the PARENT PLAN phase of a monorepo orchestration workflow. You do not edit files, create files, run migrations, start services, or install dependencies.

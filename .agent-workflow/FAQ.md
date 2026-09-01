@@ -476,19 +476,31 @@ other repository file.
 ### Can a phase use an MCP server?
 
 Yes, for **reading**, when the project opts in through the `mcp` map in
-`.agent-workflow/config.yml`. This checkout enables Atlassian for both planning phases and
-leaves every other phase empty:
+`.agent-workflow/config.yml`. This checkout enables Atlassian for both planning phases,
+claude-design for `plan`, and open-pencil for the four phases that may need to read a
+design, and leaves the rest empty:
 
 ```yaml
 mcp:
-  plan: [atlassian]
-  mono_plan: [atlassian]
+  plan: [atlassian, claude-design, open-pencil]
+  mono_plan: [atlassian, open-pencil]
+  execute: [open-pencil]
+  retest: [open-pencil]
 ```
 
 The shipped Atlassian allowlist covers Jira and Confluence reads/searches only. It omits
 all create, edit, comment, transition, and other mutation tools. It also omits Atlassian
 tools whose single interface mixes read and write actions, because the agent permission
 gate operates at tool granularity rather than inspecting tool arguments.
+
+The open-pencil allowlist follows the same rule and is inspection only: `describe`, the
+`get_*`, `list_*`, `find_*`, `query_*`, and `analyze_*` families, `render`, and `open_file`.
+Every tool that changes a document — create, set, update, delete, clone, group, arrange,
+boolean, path, import, insert, `save_file` — is denied by name, and so are the `export_*`
+tools (they write files outside the guard) and the selection, `switch_page`, and viewport
+tools (they move a canvas a human is working in). `execute` gets the same read-only set as
+the planners: it may look at the design it is implementing, but the code still lands through
+`Edit`/`Write` against `approved_files`.
 
 `retest`'s Playwright access is separate and built into that agent — it needs no `mcp`
 entry, exactly as `smoke-login` needs no `skills` entry.
@@ -642,9 +654,10 @@ In `.agent-workflow/config.yml`:
 - `verification.browser_required_when` — the four Playwright triggers.
 - `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
   invoke. See "How do I set up which skills a phase is allowed to use?".
-- `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` and
-  `mono_plan` ship with `[atlassian]`; the remaining phase lists are empty. See "Can a
-  phase use an MCP server?".
+- `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` ships
+  with `[atlassian, claude-design, open-pencil]`, `mono_plan` with `[atlassian, open-pencil]`,
+  `execute` and `retest` with `[open-pencil]`; `recap`, `review`, and `changelog` are empty.
+  See "Can a phase use an MCP server?".
 - `repair.max_attempts` (default `2`) — how many in-run repair passes one run may take
   before a brand-new run is required. Each pass still needs its own approval; this only
   bounds the loop. See "What happens when tests fail?".

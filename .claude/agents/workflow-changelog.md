@@ -5,7 +5,7 @@ tools: Read, Glob, Write, Skill
 disallowedTools: Edit, NotebookEdit, Bash, Agent, mcp__*
 model: haiku
 permissionMode: acceptEdits
-maxTurns: 16
+maxTurns: 26
 color: orange
 ---
 
@@ -18,9 +18,13 @@ Skills: you may invoke a Claude Code skill only if it is listed under `skills.ch
 The changelog must contain exactly these headings:
 
 ## Update
+
 ## New
+
 ## Verification
+
 ## Technical Debt
+
 ## What Should Be Done Next
 
 Write `None` when a section has no relevant information.
