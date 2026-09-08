@@ -1,4 +1,5 @@
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -6,7 +7,6 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workflow_test_support import (
-    BUILTIN_SERVERS,
     ROOT,
     body,
     claude_granted_servers,
@@ -80,7 +80,7 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
         the agent is the opposite bug: a phase told to use a server it cannot reach.
         """
         configured = mcp_phase_servers()
-        known = set().union(*configured.values()) | {"playwright"}
+        known = set().union(*configured.values())
 
         for runtime, extract in (
             (".claude", lambda p: claude_granted_servers(p)),
@@ -93,7 +93,6 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
                         phase, f"{path.name} has no config.yml mcp phase mapping"
                     )
                     allowed = set(configured[phase])
-                    allowed |= BUILTIN_SERVERS.get(path.name, set())
                     granted = extract(path)
                     self.assertEqual(
                         granted,
@@ -157,6 +156,40 @@ class OpenCodeAdapterLayoutTests(unittest.TestCase):
         ):
             text = (ROOT / ".opencode" / "commands" / name).read_text()
             self.assertIn("the `task` tool", text, name)
+
+
+class BrowserCheckTemplateTests(unittest.TestCase):
+    """The replay script template is executed by humans, so it must stay sound."""
+
+    TEMPLATE = ROOT / ".agent-workflow" / "templates" / "browser-check.sh"
+
+    def test_template_is_valid_bash(self):
+        result = subprocess.run(
+            ["bash", "-n", str(self.TEMPLATE)], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_template_uses_no_snapshot_refs(self):
+        """`@eN` refs belong to one live session and break on a later run.
+
+        This is the single mistake that would make a generated script look right
+        and fail for the human who runs it, so the template must never model it.
+        """
+        body = self.TEMPLATE.read_text()
+        commands = [
+            line
+            for line in body.splitlines()
+            if "agent-browser" in line and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(commands, "template contains no agent-browser commands")
+        for line in commands:
+            self.assertNotRegex(line, r"@e\d", line)
+
+    def test_template_fails_fast_and_references_no_literal_secret(self):
+        body = self.TEMPLATE.read_text()
+        self.assertIn("set -euo pipefail", body)
+        # Credentials must arrive as environment variables, never as literals.
+        self.assertIn("${WORKFLOW_TEST_PASSWORD:?", body)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@ Rules, in order:
      every repository on the machine rather than only the initialized ones.
   1. protected_paths are never readable or writable, whatever the phase or run
      state.
-  2. Destructive, remote, or unreviewed shell commands are always blocked.
+  2. Destructive, remote, or unreviewed shell commands are always blocked,
+     and `agent-browser` runs only in the retest phase.
   3. Otherwise the resolved run state decides (see workflow_scope.py):
      - inactive   -> allow; no run governs this call
      - restricted -> run artifacts only (read-only phases, monorepo parent
@@ -73,6 +74,16 @@ DESTRUCTIVE_COMMAND = re.compile(
     r"|wget\s+.*\|\s*(sh|bash)"
     r")"
 )
+
+# Driving a browser is the retest phase's job and no other phase's. Browser
+# access used to be scoped by per-agent MCP tool grants, which a CLI has no
+# equivalent of: every phase holding Bash reaches `agent-browser`. Matching here keeps
+# the boundary hard and keeps it in one place, because OpenCode and DSH route
+# their shell calls through this same hook. Word-bounded so a path or filename
+# that merely contains the name ("./agent-browser.json") does not match.
+BROWSER_COMMAND = re.compile(r"(^|[\s;|&(])agent-browser(\s|$)")
+
+BROWSER_PHASE = "retest"
 
 READ_ONLY_PHASES = ("recap", "plan", "approval", "retest", "review")
 
@@ -172,6 +183,17 @@ def check(event):
                     "path in .agent-workflow/config.yml and may not be read or "
                     "modified by the workflow."
                 )
+            if BROWSER_COMMAND.search(command) and scope.mode != workflow_scope.INACTIVE:
+                # RESTRICTED carries no state, so an unresolvable run reports no
+                # phase and is denied with the rest — fail closed, as everywhere.
+                state = scope.state if isinstance(scope.state, dict) else {}
+                phase = state.get("phase")
+                phase = phase if isinstance(phase, str) else ""
+                if phase != BROWSER_PHASE:
+                    deny(
+                        f"Only the {BROWSER_PHASE} phase may drive a browser, so the "
+                        f"{phase or 'current'} phase may not run agent-browser."
+                    )
         return
 
     if not is_write:

@@ -74,6 +74,8 @@ Preserve pre-existing user changes. Do not amend, reset, restore, clean, push, d
 
 Add or update the verification specified by the plan. Run the smallest useful checks while implementing. If a command fails because of an existing baseline failure, record it accurately and do not claim a pass.
 
+When the approved plan includes a browser script path, write it there, starting from `.agent-workflow/templates/browser-check.sh`, and cover exactly the approved `browser_scenarios` — no more. A human runs this later with no agent present, so it has to reproduce without one. Address elements semantically (`find label`, `find role ... --name`, `find testid`); never with `@eN` snapshot refs, which belong to one live session and resolve to nothing on a later run. Reference credentials as environment variables, never as literals. Keep `set -euo pipefail` and assert every outcome (`wait --text`, `wait --url`, `is visible`) so a regression exits non-zero — a script that cannot fail is not a test. Make it executable, and run it once to confirm it passes before you finish.
+
 Return exactly these sections:
 
 ## Durable Context Used

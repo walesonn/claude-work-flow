@@ -157,18 +157,6 @@ async function audit(event, directory) {
 }
 
 export const WorkflowPlugin = async ({ directory, client }) => ({
-  config: async (config) => {
-    config.mcp ??= {}
-    config.mcp.playwright ??= {
-      type: "local",
-      command: ["npx", "-y", "@playwright/mcp@latest"],
-      enabled: true,
-    }
-
-    config.permission ??= {}
-    config.permission["playwright_*"] = "deny"
-  },
-
   "tool.execute.before": async (input, output) => {
     if (isDotEnvRead(input.tool, output.args)) {
       throw new Error("Workflow guard blocked reading a .env file.")

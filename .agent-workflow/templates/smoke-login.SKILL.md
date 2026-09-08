@@ -52,15 +52,34 @@ Do not guess, invent, or reuse a credential from anywhere else.
 4. Click the **Sign in** button.
 5. Wait for navigation to settle.
 
-Enter both values through Playwright only (`browser_type` / `browser_fill_form`). Never echo a
-credential through Bash, Edit, or Write — those tools' input is recorded verbatim in
-`tool-events.jsonl`, Playwright's is not.
+Never write a literal credential value into a command. Reference it as an unexpanded shell
+variable — `agent-browser fill @e2 "$WORKFLOW_TEST_PASSWORD"` — so the shell expands it inside
+the command and only the variable NAME is recorded in `tool-events.jsonl`. Never `echo`, `cat`,
+`printf`, or otherwise print a credential to stdout: the audit records Bash output as well as
+input.
 
 ## Success Signal
 
 You are logged in when the URL is `/dashboard` and the **Sign out** menu item is visible.
 If you are still on `/login`, or an error banner is showing, the login failed — report
 `blocked` with the visible error text. Do not retry more than twice.
+
+## Stronger Alternative: The Credential Vault
+
+`agent-browser` has its own encrypted credential vault, and it is the strongest option
+available: the run never references the secret at all, not even by variable name.
+
+A human runs this ONCE, out of band — never the workflow, and never inside a run:
+
+    printf '%s' "$PASSWORD" | agent-browser auth save myapp \
+      --url https://app.example.com/login --username someone@example.com --password-stdin
+
+After that, this whole file's credential section collapses to a single step:
+
+    agent-browser auth login myapp
+
+The cost is that one-time setup, which has to happen on every machine that runs the smoke
+test. Use the env-var form above when you would rather keep the test self-contained.
 
 <!--
 =============================================================================
@@ -88,10 +107,15 @@ OTHER LOGIN SHAPES — delete whichever you don't need
 - **TOTP secret** — `WORKFLOW_TEST_TOTP_SECRET`. Generate the current 6-digit code
   with `oathtool --totp -b "$WORKFLOW_TEST_TOTP_SECRET"`.
 
-Note that generating the code means the secret appears in a Bash command line, which
-IS recorded in `tool-events.jsonl`. Prefer a pre-generated code in
-`WORKFLOW_TEST_TOTP_CODE` refreshed just before the run, or accept that exposure
-knowingly for a throwaway test account.
+Generate and consume the code in one command so neither the secret nor the code is
+ever expanded into the audit log or printed as intermediate output:
+
+    agent-browser fill @e3 "$(oathtool --totp -b "$WORKFLOW_TEST_TOTP_SECRET")"
+
+That line is recorded verbatim, with nothing expanded. Splitting it in two — generating
+the code, reading it back, then filling it — DOES put the code in `tool-events.jsonl`,
+because the audit records Bash output too. A 30-second code is a small exposure, but
+there is no reason to take it.
 
 ## Steps
 1. Navigate to `/login`, fill **Phone**, click **Send code**.
@@ -108,7 +132,12 @@ knowingly for a throwaway test account.
 
 ## Steps
 1. Navigate to the base URL (this will bounce to `/unauthorized` — expected).
-2. Seed the token into `localStorage` under the key `app.auth.token`.
+2. Seed the token into `localStorage` under the key `app.auth.token`, feeding the
+   expression through stdin so the token stays unexpanded in the logged command:
+
+       printf 'localStorage.setItem("app.auth.token", "%s")' "$WORKFLOW_TEST_API_TOKEN" \
+         | agent-browser eval --stdin
+
 3. Reload. The app now boots authenticated.
 
 ## Success Signal

@@ -28,11 +28,6 @@ UNMAPPED_AGENTS = {
     "workflow-mono-changelog.md": "changelog",
 }
 
-# `retest` provisions Playwright in its own agent definition rather than through
-# `mcp.retest`, because driving a browser against the running app IS that phase's
-# job. This is the single documented exemption; see instructions.md §MCP Servers.
-BUILTIN_SERVERS = {"workflow-retest.md": {"playwright"}}
-
 
 def mcp_phase_servers():
     """Return {phase: set(server names)} from .agent-workflow/config.yml."""
@@ -72,7 +67,7 @@ def opencode_granted_servers(path, known_servers):
     """MCP server names an OpenCode agent allows.
 
     OpenCode keys are `"<server>_<tool>": allow`, and may use a server-wide
-    wildcard (`"playwright_*": allow`).
+    wildcard (`"<server>_*": allow`).
     """
     fm = frontmatter(path)
     granted = set()

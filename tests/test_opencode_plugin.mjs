@@ -72,7 +72,16 @@ test("normalizeGuardEvents fails closed for malformed write calls and patches", 
 
 test("normalizeGuardEvents ignores tools that do not mutate repository files", () => {
   assert.deepEqual(normalizeGuardEvents("read", { filePath: "README.md" }), [])
-  assert.deepEqual(normalizeGuardEvents("playwright_browser_type", { text: "secret" }), [])
+  assert.deepEqual(normalizeGuardEvents("open-pencil_get_node", { id: "1" }), [])
+})
+
+test("normalizeGuardEvents routes agent-browser calls to the guard as shell commands", () => {
+  // Browser automation used to be an MCP server the guard never saw. As a CLI it
+  // is an ordinary bash call, which is exactly what lets workflow-guard.py scope
+  // it to the retest phase under OpenCode as well as Claude Code.
+  assert.deepEqual(normalizeGuardEvents("bash", { command: "agent-browser open http://localhost:3000" }), [
+    { tool_name: "Bash", tool_input: { command: "agent-browser open http://localhost:3000" } },
+  ])
 })
 
 test("resolveHook prefers the project hooks and falls back to the global install", () => {
@@ -105,24 +114,6 @@ test("resolveHook prefers the project hooks and falls back to the global install
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = previous
   }
-})
-
-test("plugin config preserves a user Playwright server and keeps its tools globally denied", async () => {
-  const hooks = await WorkflowPlugin({ directory: ROOT })
-  const empty = {}
-  await hooks.config(empty)
-  assert.deepEqual(empty.mcp.playwright.command, ["npx", "-y", "@playwright/mcp@latest"])
-  assert.equal(empty.permission["playwright_*"], "deny")
-
-  const configured = {
-    mcp: {
-      playwright: { type: "local", command: ["custom-playwright"] },
-    },
-    permission: { "playwright_*": "ask" },
-  }
-  await hooks.config(configured)
-  assert.deepEqual(configured.mcp.playwright.command, ["custom-playwright"])
-  assert.equal(configured.permission["playwright_*"], "deny")
 })
 
 test("plugin blocks destructive shell calls and .env reads through the Python bridge", async () => {

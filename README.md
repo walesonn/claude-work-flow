@@ -99,10 +99,14 @@ project-owned workflow configuration and context.
 - `.agent-workflow/config.yml` gains missing shipped keys without overwriting
   project values.
 - `.gitignore` receives the workflow runtime entries idempotently.
-- `opencode.json` is never rewritten. The project-local OpenCode plugin adds a
-  default Playwright MCP definition at runtime only when one is not already set.
+- `opencode.json` is never rewritten.
 
-Python 3.8 or newer is required. OpenCode support targets current OpenCode 1.x
+Python 3.8 or newer is required. Browser checks additionally need the
+`agent-browser` CLI (`npm i -g agent-browser && agent-browser install`); it is only
+used when a run's approved verification contract sets `browser_check: required`, so
+projects without browser checks need not install it. Retest reports such a check as
+`blocked` — never as a failure of the change — when the CLI is missing.
+OpenCode support targets current OpenCode 1.x
 and is initially verified with OpenCode 1.18.16. OpenCode phase agents inherit
 the invoking primary agent's configured model and provider.
 
@@ -159,7 +163,7 @@ mid-run.
 .claude/hooks/         shared Python guard, audit, verification, and lock machinery
 .opencode/agents/      OpenCode phase agents
 .opencode/commands/    OpenCode slash commands
-.opencode/plugins/     OpenCode event adapter and Playwright configuration
+.opencode/plugins/     OpenCode event adapter
 .dsh/skills/           DSH skills — the DSH form of the slash commands
 ```
 

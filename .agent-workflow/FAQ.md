@@ -255,14 +255,36 @@ nothing outside `config.yml`, `project-profile.json`, and
 `.claude/skills/smoke-login/SKILL.md` was edited. If a source file changed, it is a repair
 instead — go to `/workflow-repair`. A blocked attempt does not consume a repair attempt.
 
-### When does a real browser (Playwright) check run?
+### When does a real browser check run?
 
 When the approved change matches any trigger in `config.yml` → `browser_required_when`:
 a **UI change**, an **API/route change**, an **auth/authorization change**, or **three or
-more source files changed**. Retest then drives Playwright against `config.yml` →
+more source files changed**. Retest then drives the `agent-browser` CLI against `config.yml` →
 `verification.base_url`, running a happy path plus one edge/error path. If `base_url` is
 null, or there's no safe configured dev command to start the app, the browser check is
 marked `blocked` rather than invented (`.claude/agents/workflow-retest.md`).
+
+### Can I re-run the browser check myself, without an agent?
+
+Yes, when your project has a test directory. If a run requires a browser check and
+`project-profile.json` → `test_locations` is non-empty, the plan lists one script path inside
+your existing test structure; you approve it at the normal gate, `execute` writes it from
+`.agent-workflow/templates/browser-check.sh`, and `retest` runs it alongside its own checks —
+so the script you are handed is one that has actually passed.
+
+Run it headless, or watch it drive:
+
+    ./e2e/login-smoke.sh
+    ./e2e/login-smoke.sh --headed
+
+It is a plain `agent-browser` shell script with no agent involved. Two properties make it
+reproducible: it addresses elements semantically (`find label "Password" fill ...`) rather than
+by `@eN` snapshot refs, which belong to a single live session and resolve to nothing later; and
+it reads credentials from environment variables, so no secret is committed. It asserts every
+step under `set -euo pipefail`, so a regression exits non-zero.
+
+If your project has no test directory, no script is written — the workflow does not invent a
+place to put one, and the browser check still runs normally.
 
 ### How does the smoke test log into my app?
 
@@ -298,9 +320,13 @@ Two rules that do matter:
 
 Nothing is stored: credential values are never written to `state.json`, the plan, the
 execution report, `retest.json`, or the repo, and never echoed through a logged tool.
-Because the audit hook (`tool-events.jsonl`) records `Bash`/`Edit`/`Write` input but not
-Playwright, a password typed into the login form does not land in the audit log — provided
-the skill has retest enter it via Playwright and never `echo` it. Use **test-only,
+The audit hook (`tool-events.jsonl`) records `Bash` input and output verbatim, and
+`agent-browser` is a shell command, so the safety comes from HOW the value is passed: retest
+references it as an unexpanded shell variable (`agent-browser fill @e2 "$WORKFLOW_TEST_PASSWORD"`),
+which the shell expands inside the command, so only the variable name is ever recorded — and the
+agent never handles the value itself. Provided the skill follows that rule and never `echo`s a
+credential, the password does not land in the audit log. `agent-browser`'s credential vault
+(`auth save --password-stdin`, then `auth login <name>`) avoids referencing the secret at all. Use **test-only,
 non-production** accounts. If the login can't be completed, the browser check is `blocked`
 (never a pass), naming exactly what was missing.
 
@@ -502,8 +528,10 @@ tools (they move a canvas a human is working in). `execute` gets the same read-o
 the planners: it may look at the design it is implementing, but the code still lands through
 `Edit`/`Write` against `approved_files`.
 
-`retest`'s Playwright access is separate and built into that agent — it needs no `mcp`
-entry, exactly as `smoke-login` needs no `skills` entry.
+`retest`'s browser access is separate: `agent-browser` is a CLI it runs through `Bash`, not an
+MCP server, so it needs no `mcp` entry, exactly as `smoke-login` needs no `skills` entry. That one
+is gated hard rather than softly — `workflow-guard.py` denies the command in every phase but
+`retest`.
 
 **Reads only, and that limit is not negotiable per project.** No phase may create, write,
 delete, share, or publish through an MCP tool. The reason is the hooks: both the guard
@@ -649,9 +677,9 @@ In `.agent-workflow/config.yml`:
 - `context.recent_changelogs` (default `3`) — how many past changelogs a new run sees.
 - `context.max_features_per_iteration` (default `2`) — the per-run scope cap.
 - `verification.require_review` (default `true`) — whether Review must pass.
-- `verification.base_url` (default `null`) — the URL the Playwright smoke test drives. Null
+- `verification.base_url` (default `null`) — the URL the browser smoke test drives. Null
   means the browser check reports `blocked` rather than guessing an address.
-- `verification.browser_required_when` — the four Playwright triggers.
+- `verification.browser_required_when` — the four browser-check triggers.
 - `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
   invoke. See "How do I set up which skills a phase is allowed to use?".
 - `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` ships

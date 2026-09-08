@@ -137,6 +137,55 @@ class WorkflowGuardIntegrationTests(unittest.TestCase):
         destructive = self.call("Bash", {"command": "git push origin main"})
         self.assert_denied(destructive, "destructive")
 
+    def test_agent_browser_runs_only_in_the_retest_phase(self):
+        """Browser access is scoped by the guard now that it is a CLI, not MCP.
+
+        Browser access was reachable only by the retest agent while it came from an
+        MCP server that agent alone was granted. A shell command has no such
+        per-agent gate, so every phase holding Bash could otherwise drive a browser
+        against the running app.
+        """
+        self.write_state(phase="execute", approved_files=["src/app.js"])
+        self.assert_denied(
+            self.call("Bash", {"command": "agent-browser open http://localhost:3000"}),
+            "retest",
+        )
+
+        # The lowercase DSH/OpenCode spelling reaches the same rule.
+        self.assert_denied(
+            self.call("bash", {"command": "agent-browser snapshot -i"}), "retest"
+        )
+
+        # Chained and sub-shelled forms are the same command.
+        for command in (
+            "cd app && agent-browser open http://localhost:3000",
+            "(agent-browser close --all)",
+        ):
+            with self.subTest(command=command):
+                self.assert_denied(self.call("Bash", {"command": command}), "retest")
+
+        self.write_state(phase="retest")
+        allowed = self.call("Bash", {"command": "agent-browser open http://localhost:3000"})
+        self.assertEqual(allowed.stdout, "")
+
+    def test_agent_browser_rule_does_not_match_lookalike_words(self):
+        """The rule is word-bounded, so paths and filenames are not commands."""
+        self.write_state(phase="execute", approved_files=["src/app.js"])
+        for command in (
+            "cat ./agent-browser.json",
+            "ls .agent-workflow/runs",
+            "grep -r agent-browser-notes docs/",
+        ):
+            with self.subTest(command=command):
+                result = self.call("Bash", {"command": command})
+                self.assertEqual(result.stdout, "", command)
+
+    def test_agent_browser_is_allowed_between_runs(self):
+        """No active run means no phase to violate; ordinary sessions stay free."""
+        (self.project / ".agent-workflow" / "current-run").write_text("")
+        result = self.call("Bash", {"command": "agent-browser open http://localhost:3000"})
+        self.assertEqual(result.stdout, "")
+
     def test_protected_paths_are_not_readable(self):
         self.write_state(phase="execute", approved_files=["src/app.js"])
         for path in (".env", "sub/.env", ".env.production", "secrets/token.json"):

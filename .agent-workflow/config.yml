@@ -6,7 +6,7 @@ context:
   max_features_per_iteration: 2
 verification:
   require_review: true
-  # Base URL the retest browser smoke test drives. Start the app with
+  # Base URL the retest browser smoke test drives with `agent-browser`. Start the app with
   # `commands.start` from project-profile.json; retest marks the browser check
   # blocked rather than inventing a startup command.
   base_url: null # e.g. http://localhost:3000
@@ -55,8 +55,9 @@ skills:
 # and every unknown future tool remains denied. For open-pencil that means inspection only
 # — describe/get/list/find/query/analyze, `render`, and `open_file` — while every create,
 # set, delete, arrange, import, insert, save, and export tool, plus the selection, page, and
-# viewport tools that move the canvas, is denied by name. `retest`'s Playwright access is
-# built into that agent and needs no entry here.
+# viewport tools that move the canvas, is denied by name. `retest` drives a browser with the
+# `agent-browser` CLI, not an MCP server, so it never appears in this map; the guard hook
+# restricts that command to the retest phase.
 #
 # Every server listed here must appear in the corresponding phase agent's tool grants, and
 # nothing may be granted that is not listed here. `tests/test_adapter_layout.py` asserts

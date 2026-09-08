@@ -506,7 +506,6 @@ class InstallerPlatformTests(unittest.TestCase):
                 resolved_config["command"]["workflow-repair"]["agent"], "build"
             )
             self.assertEqual(resolved_config["command"]["workflow-plan"]["agent"], "build")
-            self.assertIn("playwright", resolved_config["mcp"])
 
 
 if __name__ == "__main__":
