@@ -52,7 +52,7 @@ disallowedTools: Agent,
   mcp__open-pencil__viewport_zoom_to_fit
 model: opus
 permissionMode: acceptEdits
-maxTurns: 100
+maxTurns: 200
 color: green
 ---
 

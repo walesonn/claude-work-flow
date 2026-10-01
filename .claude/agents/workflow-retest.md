@@ -52,7 +52,7 @@ disallowedTools: Edit, Write, NotebookEdit, Agent,
   mcp__open-pencil__viewport_zoom_to_fit
 model: sonnet
 permissionMode: default
-maxTurns: 70
+maxTurns: 200
 color: yellow
 ---
 

@@ -72,7 +72,7 @@ disallowedTools: Edit, Write, NotebookEdit, Agent,
   mcp__open-pencil__viewport_zoom_to_fit
 model: opus
 permissionMode: plan
-maxTurns: 48
+maxTurns: 220
 color: blue
 ---
 

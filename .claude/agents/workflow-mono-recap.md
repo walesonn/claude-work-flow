@@ -5,7 +5,7 @@ tools: Read, Glob, Grep, Bash
 disallowedTools: Edit, Write, NotebookEdit, Agent, mcp__*
 model: sonnet
 permissionMode: plan
-maxTurns: 24
+maxTurns: 100
 color: cyan
 ---
 
