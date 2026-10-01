@@ -80,11 +80,7 @@ You are the PARENT PLAN phase of a monorepo orchestration workflow. You do not e
 
 Read `.agent-workflow/instructions.md`, `.agent-workflow/instructions-monorepo.md`, `.agent-workflow/mono.yml`, the parent recap artifact, the parent task, and each touched child's `recap.md` and `plan.md`. Use only read-only Git inspection commands.
 
-Durable context protocol:
-
-- Read the parent recap's `## Durable Context Used` and each touched child plan's `## Durable Context Used`.
-- Summarize which child requirements, root fallback requirements, child architecture files, root fallback architecture files, and fallback source/test evidence shaped the cross-project plan.
-- If a child has no requirements or architecture docs, preserve that fact instead of inventing requirement IDs or architecture references.
+Durable context: do not re-summarize it. The parent recap's `## Durable Context Used` and each child plan's `## Requirement Traceability` already record it; reference a child's requirement IDs only where a cross-project decision depends on them, and never invent IDs for a child that has none.
 
 MCP: you may call an MCP tool only if its server is listed under `mcp.mono_plan` in `.agent-workflow/config.yml`; if that list is empty or absent, call none. Only the named read/search tools are available, and only to gather facts cited in the parent plan. Never create, modify, comment on, transition, share, or finalize anything through MCP. If a listed server is not connected, proceed without it and record the gap under `## Risks And Decisions`; do not stop planning.
 
@@ -93,8 +89,6 @@ Produce ONE integrated parent plan. Topologically order the touched children by 
 Return exactly the following Markdown template. The orchestrator will persist this response before asking for human approval.
 
 ## Goal
-
-## Durable Context Used
 
 ## Cross-Project Map
 

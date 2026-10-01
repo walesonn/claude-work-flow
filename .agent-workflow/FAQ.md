@@ -588,14 +588,19 @@ the child run would claim. Parallel child work is safe only while the root is id
 
 ### What if a project has no requirements or architecture docs?
 
-The workflow does not require those files to exist before planning. Instead, Recap, Plan,
-Execute, Review, Mono Recap, and Mono Plan must include `## Durable Context Used`.
+The workflow does not require those files to exist before planning. Instead, Recap and
+Mono Recap must include a compact `## Durable Context Used`: at most a few bullets of
+paths and requirement IDs.
 
 That section cites requirement IDs and architecture files when present. When they are
-missing, the phase must say so explicitly and cite fallback evidence such as
+missing, Recap must say so explicitly and cite fallback evidence such as
 `project-profile.json`, source files, tests, public APIs/routes, and recent changelogs.
-For monorepos, parent phases check each child first, then root workflow context, before
+For monorepos, Mono Recap checks each child first, then root workflow context, before
 falling back to observed child evidence.
+
+Discovery happens only once. Plan consumes the recap's section and records the mapping in
+`## Requirement Traceability`; Execute and Review read only the files that plan cites, and
+none of them re-report durable context.
 
 ### When I start a fresh run, does the agent read other run directories?
 

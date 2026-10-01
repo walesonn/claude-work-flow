@@ -15,7 +15,7 @@ Create a workflow run for this task: `$ARGUMENTS`.
 6. Write schema-valid `state.json` using `.agent-workflow/run-state.schema.json`, with `phase: "recap"`, `status: "running"`, empty `approved_files`, the task path, and the repository root.
 7. Write the run ID to `.agent-workflow/current-run`.
 8. Invoke `workflow-recap`; save its unmodified response to `recap.md`. Verify it contains `## Durable Context Used`; if absent, stop before planning and report that Recap failed to cite requirements/architecture/fallback evidence.
-9. Set phase to `plan`, invoke `workflow-plan`, and save its unmodified response to `plan.md`. Verify it contains `## Durable Context Used`; if absent, stop before approval and report that Plan failed to cite requirements/architecture/fallback evidence.
+9. Set phase to `plan`, invoke `workflow-plan`, and save its unmodified response to `plan.md`. Verify it contains `## Requirement Traceability`; if absent, stop before approval and report that Plan failed to trace requirements or fallback evidence.
 10. Extract every path in the plan Files table into `approved_files` in `state.json`. Validate and persist the exact `## Verification Contract` JSON from the plan with `python3 .claude/hooks/workflow-verification.py attach <plan.md> <state.json>`; stop if it fails. Set `phase: "approval"` and `status: "awaiting-human-approval"` only after the contract is attached and state validation succeeds.
 11. Show the complete plan and acceptance criteria. Stop. Do not invoke `workflow-execute`, edit source files, or infer approval.
 
