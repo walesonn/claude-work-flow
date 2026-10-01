@@ -3,7 +3,7 @@ name: workflow-changelog
 description: Writes the evidence-based workflow changelog after successful verification and review. It may write only run artifacts and changelog files.
 tools: Read, Glob, Write, Skill
 disallowedTools: Edit, NotebookEdit, Bash, Agent, mcp__*
-model: haiku
+model: sonnet
 permissionMode: acceptEdits
 maxTurns: 26
 color: orange

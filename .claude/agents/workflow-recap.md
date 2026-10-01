@@ -3,7 +3,7 @@ name: workflow-recap
 description: Read-only workflow phase that establishes the current project state before planning. Use at the start of every approved workflow iteration.
 tools: Read, Glob, Grep, Bash, Skill
 disallowedTools: Edit, Write, NotebookEdit, Agent, mcp__*
-model: haiku
+model: sonnet
 permissionMode: plan
 maxTurns: 20
 color: cyan

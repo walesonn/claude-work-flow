@@ -3,7 +3,7 @@ name: workflow-mono-changelog
 description: Writes one aggregated monorepo changelog after every touched child has passed. It may write only run artifacts and the parent changelog file.
 tools: Read, Glob, Write
 disallowedTools: Edit, NotebookEdit, Bash, Agent, mcp__*
-model: haiku
+model: sonnet
 permissionMode: acceptEdits
 maxTurns: 12
 color: orange
