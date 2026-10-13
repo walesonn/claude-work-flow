@@ -246,13 +246,13 @@ commands are still `null`.
 
 But `blocked` is not a repair, and it costs you nothing but the missing prerequisite. The
 code is untouched and already approved, so there is no new scope to approve. Fill in the
-`null` command, set `verification.base_url`, or write the `smoke-login` skill — you do
+`null` command, set `verification.base_url`, or point `browser.login` at your login file — you do
 that yourself; the guard keeps the model out of those files mid-verification — then run
 `/workflow-resume <run-id>` and **retest re-runs in place, with no new plan and no new
 approval**. Resume allows that only when `changed-files.json` shows no
 `unexpected_changes`, its `workflow_changed` set is unchanged from the blocked pass, and
-nothing outside `config.yml`, `project-profile.json`, and
-`.claude/skills/smoke-login/SKILL.md` was edited. If a source file changed, it is a repair
+nothing outside `config.yml`, `project-profile.json`, and the resolved login file was
+edited. If a source file changed, it is a repair
 instead — go to `/workflow-repair`. A blocked attempt does not consume a repair attempt.
 
 ### When does a real browser check run?
@@ -264,15 +264,43 @@ more source files changed**. Retest then drives the `agent-browser` CLI against 
 null, or there's no safe configured dev command to start the app, the browser check is
 marked `blocked` rather than invented (`.claude/agents/workflow-retest.md`).
 
+### My project already has its own browser tests and login. Will the workflow fight it?
+
+No. The workflow assumes nothing about how your app logs in or how you write browser tests;
+it reads `project-profile.json` → `browser`, which `/workflow-init existing` fills from what
+it finds in the repository (`instructions.md` §Browser Checks):
+
+```json
+"browser": {
+  "login": ".claude/skills/login-dev/SKILL.md",
+  "runner": "project",
+  "exemplar": "e2e/checkout.spec.ts",
+  "run_command": "npx playwright test {file}"
+}
+```
+
+- `login` points at whatever already describes your login — a skill with any name, a doc, or
+  your e2e suite's auth setup. Leave it `null` and retest falls back to
+  `.claude/skills/smoke-login/SKILL.md`, then to no login.
+- `runner: project` makes the reproducible test a spec in *your* framework, modelled on
+  `exemplar` and run with `run_command`. `runner: agent-browser` (the default) writes the
+  shell script described below.
+
+Retest itself always drives the approved scenarios with `agent-browser` as an independent
+check; your project's test runs alongside it, never instead of it. If your profile predates
+the `browser` block, `/workflow-init existing` offers to add just that key, or you can write it
+yourself.
+
 ### Can I re-run the browser check myself, without an agent?
 
-Yes, when your project has a test directory. If a run requires a browser check and
-`project-profile.json` → `test_locations` is non-empty, the plan lists one script path inside
-your existing test structure; you approve it at the normal gate, `execute` writes it from
-`.agent-workflow/templates/browser-check.sh`, and `retest` runs it alongside its own checks —
-so the script you are handed is one that has actually passed.
+Yes, when your project has somewhere to put the test. With `runner: project`, the plan lists a
+new spec beside your existing ones, and you run it the way you run any other. With
+`runner: agent-browser` and a non-empty `project-profile.json` → `test_locations`, the plan lists
+one script path inside your existing test structure. Either way you approve the path at the normal
+gate, `execute` writes it, and `retest` runs it alongside its own checks — so the test you are
+handed is one that has actually passed.
 
-Run it headless, or watch it drive:
+Run the `agent-browser` script headless, or watch it drive:
 
     ./e2e/login-smoke.sh
     ./e2e/login-smoke.sh --headed
@@ -283,23 +311,29 @@ by `@eN` snapshot refs, which belong to a single live session and resolve to not
 it reads credentials from environment variables, so no secret is committed. It asserts every
 step under `set -euo pipefail`, so a regression exits non-zero.
 
-If your project has no test directory, no script is written — the workflow does not invent a
-place to put one, and the browser check still runs normally.
+If your project has no test directory, or a `project` runner has no `exemplar` or
+`run_command`, no test is written — the workflow does not invent a place or a command for
+one, and the browser check still runs normally.
 
 ### How does the smoke test log into my app?
 
-**You write a skill that tells it how.** There is no login configuration in `config.yml`,
+**It follows a file you point it at.** There is no login configuration in `config.yml`,
 and the workflow does not handle credentials — it never declares, checks, prompts for,
 resolves, or transports them.
+
+If your project already describes its login — a skill under any name, a doc, an e2e auth
+setup — set `project-profile.json` → `browser.login` to that file. That's the whole setup.
+If it doesn't, write one from the template:
 
 ```
 cp .agent-workflow/templates/smoke-login.SKILL.md \
    .claude/skills/smoke-login/SKILL.md
 ```
 
-Then rewrite it for your app. That's the whole setup. The file's **existence is the
-switch**: if it's there and a browser check runs, retest reads it and follows it; if it
-isn't, retest drives the scenarios unauthenticated.
+and rewrite it for your app. That path is the fallback retest looks for when `browser.login`
+is unset; save it elsewhere and set `browser.login` if you prefer. The **resolved file's
+existence is the switch**: if one resolves and a browser check runs, retest reads it and
+follows it; if none does, retest drives the scenarios unauthenticated.
 
 Nothing in that file is parsed. There is no schema, no required section, and no key the
 workflow looks for — it is instructions for the agent doing the testing, so anything you
@@ -311,7 +345,7 @@ I log into *this* app" is prose, not schema.
 
 Two rules that do matter:
 
-- **Never put a literal secret in `SKILL.md`.** It is committed repository text and is
+- **Never put a literal secret in the login file.** It is committed repository text and is
   *not* covered by the `.env` / `**/secrets/**` read denials. Name where a value comes from
   — an env var, a password-manager CLI, a file outside the repo — never the value.
 - **`settings.json` denies `Read(.env)`, `Read(.env.*)`, `Read(**/.env*)`, and
@@ -330,7 +364,7 @@ credential, the password does not land in the audit log. `agent-browser`'s crede
 non-production** accounts. If the login can't be completed, the browser check is `blocked`
 (never a pass), naming exactly what was missing.
 
-Retest *reads* this skill rather than invoking it, so `skills.retest` stays empty and the
+Retest *reads* this file rather than invoking it, even when it is a skill, so `skills.retest` stays empty and the
 recommendation to keep the verifier phases skill-free still holds — see
 "How do I set up which skills a phase is allowed to use?" below.
 
@@ -529,7 +563,7 @@ the planners: it may look at the design it is implementing, but the code still l
 `Edit`/`Write` against `approved_files`.
 
 `retest`'s browser access is separate: `agent-browser` is a CLI it runs through `Bash`, not an
-MCP server, so it needs no `mcp` entry, exactly as `smoke-login` needs no `skills` entry. That one
+MCP server, so it needs no `mcp` entry, exactly as the login file needs no `skills` entry. That one
 is gated hard rather than softly — `workflow-guard.py` denies the command in every phase but
 `retest`.
 
@@ -696,6 +730,7 @@ In `.agent-workflow/config.yml`:
   bounds the loop. See "What happens when tests fail?".
 - `protected_paths` — globs the workflow refuses to modify.
 
-Smoke-test login is deliberately **not** a config knob: write
-`.claude/skills/smoke-login/SKILL.md` instead (see "How does the smoke test log into my
+Smoke-test login and the project's browser-test harness are deliberately **not** config
+knobs: they are project facts recorded in `project-profile.json` → `browser` (see "My project
+already has its own browser tests and login" and "How does the smoke test log into my
 app?").

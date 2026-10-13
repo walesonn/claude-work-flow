@@ -1,11 +1,19 @@
 ---
 name: smoke-login
-description: How to log into this app for the retest browser smoke test. Read by workflow-retest when a browser check is required.
+description: How to log into this app for the retest browser smoke test. Read by workflow-retest when a browser check is required and this file is the project's resolved login file.
 ---
 
 <!--
-TEMPLATE — copy this file to `.claude/skills/smoke-login/SKILL.md` and rewrite it
-for your app, then delete these comments.
+TEMPLATE — only for a project that has no login description yet. Rewrite it for
+your app, then delete these comments. Save it either:
+
+- at `.claude/skills/smoke-login/SKILL.md`, the fallback retest looks for, or
+- anywhere you like, e.g. under a name your team already uses, and point
+  `.agent-workflow/project-profile.json` → `browser.login` at it.
+
+If your project ALREADY describes its login — an existing skill under another
+name, a doc, or an e2e suite's auth setup — do not copy this at all. Set
+`browser.login` to that file instead.
 
 The workflow does NOT parse this file. There is no schema, no required section,
 and no key it looks for. It is instructions for the agent that runs the browser
@@ -28,7 +36,7 @@ TWO RULES THAT DO MATTER:
    of those paths, the harness refuses it and the smoke test reports `blocked`.
    Point at something reachable instead.
 
-If this file does not exist, retest drives its scenarios unauthenticated. If it
+If no login file resolves, retest drives its scenarios unauthenticated. If it
 exists but the login cannot be completed, retest reports `blocked` — never `pass`.
 
 Use a test-only, non-production account.

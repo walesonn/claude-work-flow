@@ -212,6 +212,7 @@ Consequences worth knowing:
   audited twice — remove the repo-local copy.
 
 The canonical shared skill location is `.claude/skills/<name>/SKILL.md`, which
-both Claude Code and OpenCode discover. The committed smoke-login skill contains
+both Claude Code and OpenCode discover. The committed login file for browser checks
+(`project-profile.json` → `browser.login`, else the `smoke-login` skill) contains
 instructions and credential-source names only; it must never contain secret
 values.

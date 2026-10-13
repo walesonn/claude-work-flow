@@ -186,10 +186,76 @@ class BrowserCheckTemplateTests(unittest.TestCase):
             self.assertNotRegex(line, r"@e\d", line)
 
     def test_template_fails_fast_and_references_no_literal_secret(self):
+        """Credentials arrive as fail-fast environment variables, never literals.
+
+        The variable names are the project's to choose (its login file names
+        them), so this checks the rule rather than one particular name.
+        """
         body = self.TEMPLATE.read_text()
         self.assertIn("set -euo pipefail", body)
-        # Credentials must arrive as environment variables, never as literals.
-        self.assertIn("${WORKFLOW_TEST_PASSWORD:?", body)
+        fills = [
+            line
+            for line in body.splitlines()
+            if re.search(r"agent-browser .*\bfill\b", line)
+            and not line.lstrip().startswith("#")
+            and "${" in line
+        ]
+        self.assertTrue(fills, "template models no credential read from the environment")
+        for line in fills:
+            self.assertRegex(line, r'fill "\$\{[A-Z_]+:\?', line)
+
+    def test_template_keeps_login_out_of_the_scenarios(self):
+        """Login is project-specific, so it lives in one replaceable function."""
+        body = self.TEMPLATE.read_text()
+        self.assertIn("login() {", body)
+        self.assertIn("browser.login", body)
+
+
+class BrowserProfileTests(unittest.TestCase):
+    """Phases read the project's `browser` profile instead of a fixed setup."""
+
+    PHASE_DIRS = (
+        ROOT / ".claude" / "agents",
+        ROOT / ".claude" / "commands",
+        ROOT / ".opencode" / "agents",
+        ROOT / ".opencode" / "commands",
+        ROOT / ".dsh" / "skills",
+    )
+
+    def test_smoke_login_is_only_ever_a_fallback(self):
+        """A project whose login skill has another name must still be reachable.
+
+        Any phase prompt that names `smoke-login` must do so as the fallback
+        behind `browser.login` (or defer to the resolution rule in
+        instructions.md), never as the one fixed location.
+        """
+        for directory in self.PHASE_DIRS:
+            for path in sorted(directory.glob("*.md")):
+                text = path.read_text()
+                if "smoke-login" not in text:
+                    continue
+                with self.subTest(path=str(path.relative_to(ROOT))):
+                    self.assertTrue(
+                        "browser.login" in text or "§Browser Checks" in text,
+                        "names smoke-login without the browser.login resolution",
+                    )
+
+    def test_instructions_define_the_browser_profile(self):
+        text = (ROOT / ".agent-workflow" / "instructions.md").read_text()
+        self.assertIn("## Browser Checks", text)
+        for key in ("`login`", "`runner`", "`exemplar`", "`run_command`"):
+            self.assertIn(key, text)
+
+    def test_init_detects_the_browser_profile_in_every_runtime(self):
+        for path in (
+            ROOT / ".claude" / "commands" / "workflow-init.md",
+            ROOT / ".opencode" / "commands" / "workflow-init.md",
+            ROOT / ".dsh" / "skills" / "workflow-init.md",
+        ):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text = path.read_text()
+                for key in ("`login`", "`runner`", "`exemplar`", "`run_command`"):
+                    self.assertIn(key, text)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,12 @@ Preserve pre-existing user changes. Do not amend, reset, restore, clean, push, d
 
 Add or update the verification specified by the plan. Run the smallest useful checks while implementing. If a command fails because of an existing baseline failure, record it accurately and do not claim a pass.
 
-When the approved plan includes a browser script path, write it there, starting from `.agent-workflow/templates/browser-check.sh`, and cover exactly the approved `browser_scenarios` — no more. A human runs this later with no agent present, so it has to reproduce without one. Address elements semantically (`find label`, `find role ... --name`, `find testid`); never with `@eN` snapshot refs, which belong to one live session and resolve to nothing on a later run. Reference credentials as environment variables, never as literals. Keep `set -euo pipefail` and assert every outcome (`wait --text`, `wait --url`, `is visible`) so a regression exits non-zero — a script that cannot fail is not a test. Make it executable, and run it once to confirm it passes before you finish.
+When the approved plan includes a reproducible browser test path, write it there and cover exactly the approved `browser_scenarios` — no more. A human runs this later with no agent present, so it has to reproduce without one. Follow the runner the plan names (`instructions.md` §Browser Checks):
+
+- `project`: model it on the plan's `exemplar` — the same framework, imports, fixtures, auth helper, and selector style — and run it once with the approved command from the contract.
+- `agent-browser`: start from `.agent-workflow/templates/browser-check.sh`. Write its `login()` from the resolved login file, or delete it when the app needs no login. Address elements semantically (`find label`, `find role ... --name`, `find testid`); never with `@eN` snapshot refs, which belong to one live session and resolve to nothing on a later run. Keep `set -euo pipefail` and assert every outcome (`wait --text`, `wait --url`, `is visible`). Make it executable and run it once.
+
+Either way, reference credentials as environment variables, never as literals, and make every outcome an assertion so a regression fails — a test that cannot fail is not a test. Confirm it passes before you finish.
 
 Return exactly these sections:
 
