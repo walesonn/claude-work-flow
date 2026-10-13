@@ -64,8 +64,8 @@ skills:
 # both directions for both runtimes, so a server added to an agent without a matching entry
 # below is a test failure rather than a silent capability.
 mcp:
-  recap: []
-  plan: [atlassian, claude-design, open-pencil]
+  recap: [atlassian]
+  plan: [atlassian, open-pencil]
   mono_plan: [atlassian, open-pencil]
   execute: [open-pencil]
   retest: [open-pencil]
