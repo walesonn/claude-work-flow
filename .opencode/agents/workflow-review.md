@@ -43,4 +43,6 @@ Return exactly:
 ## Verdict
 pass | repair-required
 
+When the contract names a `scenario_file`, confirm the diff created or updated it, that it covers every approved `browser_scenarios` entry, that each scenario is self-contained with an observable expected result per step, and that it contains no literal credential value; report it under Verification Contract Reconciliation, with each `regression_scenarios` replay from the retest report.
+
 If there are no findings, write `None` under Findings. Any critical or high finding, unmet acceptance criterion, unapproved source-file change, or missing/failed required verification-contract item requires `repair-required`.

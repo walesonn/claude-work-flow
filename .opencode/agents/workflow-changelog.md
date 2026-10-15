@@ -27,3 +27,5 @@ The changelog must contain exactly these headings:
 ## What Should Be Done Next
 
 Write `None` when a section has no relevant information.
+
+When the run state's `verification.scenario_file` is set, name that scenario file under `## Verification`, along with each `regression_scenarios` file retest replayed and its result.

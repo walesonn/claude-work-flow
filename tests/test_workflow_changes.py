@@ -172,6 +172,33 @@ class ChangeAttributionTests(unittest.TestCase):
         self.assertEqual(baseline["repository_prefix"], "")
         self.assertEqual(baseline["pre_existing_changes"], {})
 
+    def test_repository_without_commits_gets_a_baseline(self):
+        """A `/workflow-init new` project often has no commit before its first run."""
+        fresh = Path(self.temp.name) / "fresh"
+        fresh.mkdir()
+        (fresh / "JIRA.md").write_text("backlog\n")
+        git(fresh, "init", "-q", ".")
+        run_dir = fresh / ".agent-workflow" / "runs" / "run-1"
+        run_dir.mkdir(parents=True)
+
+        result = self.changes("snapshot", str(fresh), str(run_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        baseline = json.loads((run_dir / "baseline.json").read_text())
+        self.assertIsNone(baseline["head"])
+        self.assertIn("JIRA.md", baseline["pre_existing_changes"])
+
+        (fresh / "app.js").write_text("new\n")
+        state = run_dir / "state.json"
+        state.write_text(json.dumps({"approved_files": ["app.js"]}))
+        result = self.changes("compare", str(fresh), str(run_dir), str(state))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((run_dir / "changed-files.json").read_text())
+        self.assertEqual(
+            [item["path"] for item in manifest["workflow_changed"]], ["app.js"]
+        )
+        self.assertEqual(manifest["unexpected_changes"], [])
+        self.assertIn("JIRA.md", manifest["pre_existing_changes_preserved"])
+
 
 if __name__ == "__main__":
     unittest.main()

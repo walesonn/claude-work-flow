@@ -16,6 +16,23 @@ REASONS = {
 }
 HEADING = re.compile(r"^## Verification Contract\s*$", re.MULTILINE)
 JSON_FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
+FILES_HEADING = re.compile(r"^## Files\s*$", re.MULTILINE)
+NEXT_HEADING = re.compile(r"^## ", re.MULTILINE)
+CONTRACT_KEYS = {
+    "browser_check",
+    "reasons",
+    "commands",
+    "browser_scenarios",
+    "scenario_file",
+    "regression_scenarios",
+}
+DEFAULT_MAX_REGRESSION_SCENARIOS = 3
+# Only the small YAML subset config.yml uses for this key: an int under the
+# top-level `verification:` block. Same no-dependency approach as
+# workflow_scope.protected_patterns.
+_VERIFICATION_KEY = re.compile(r"^verification\s*:\s*(?:#.*)?$")
+_TOP_LEVEL_KEY = re.compile(r"^[^\s#]")
+_MAX_REGRESSION_KEY = re.compile(r"^\s+max_regression_scenarios\s*:\s*(\d+)\s*(?:#.*)?$")
 
 
 def fail(message):
@@ -23,11 +40,14 @@ def fail(message):
     raise SystemExit(1)
 
 
-def extract_contract(plan_path):
+def read_plan(plan_path):
     try:
-        text = plan_path.read_text(encoding="utf-8")
+        return plan_path.read_text(encoding="utf-8")
     except OSError as error:
         fail(f"cannot read plan {plan_path}: {error}")
+
+
+def extract_contract(text):
     heading = HEADING.search(text)
     if not heading:
         fail("plan is missing a '## Verification Contract' heading")
@@ -40,17 +60,73 @@ def extract_contract(plan_path):
         fail(f"verification contract is not valid JSON: {error.msg}")
 
 
+def plan_file_paths(text):
+    """Paths in the first column of the plan's `## Files` table."""
+    heading = FILES_HEADING.search(text)
+    if not heading:
+        return set()
+    following = NEXT_HEADING.search(text, heading.end())
+    section = text[heading.end() : following.start() if following else len(text)]
+    paths = set()
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not cells[0] or set(cells[0]) <= {"-", ":", " "}:
+            continue
+        path = cells[0].strip("`")
+        if path.lower() != "path":
+            paths.add(path)
+    return paths
+
+
+def max_regression_scenarios(project_root):
+    config_path = project_root / ".agent-workflow" / "config.yml"
+    try:
+        lines = config_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return DEFAULT_MAX_REGRESSION_SCENARIOS
+    inside = False
+    for line in lines:
+        if _VERIFICATION_KEY.match(line):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if _TOP_LEVEL_KEY.match(line):
+            break
+        match = _MAX_REGRESSION_KEY.match(line)
+        if match:
+            return int(match.group(1))
+    return DEFAULT_MAX_REGRESSION_SCENARIOS
+
+
+def require_project_path(value, field):
+    require_string(value, field)
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        fail(f"{field} must be a project-relative path without '..'")
+    if path.suffix != ".md":
+        fail(f"{field} must be a Markdown (.md) scenario file")
+
+
 def require_string(value, field):
     if not isinstance(value, str) or not value.strip():
         fail(f"{field} must be a non-empty string")
 
 
-def validate(contract):
+def validate(contract, project_root, planned_files):
+    """Validate the contract shape plus its scenario-file rules.
+
+    `planned_files` is the set of paths the plan (or state) approves for this
+    run: a required browser check must create or modify its scenario file there.
+    `project_root` resolves regression scenarios, which must already exist.
+    """
     if not isinstance(contract, dict):
         fail("verification contract must be an object")
-    expected = {"browser_check", "reasons", "commands", "browser_scenarios"}
-    if set(contract) != expected:
-        fail("verification contract must contain only browser_check, reasons, commands, and browser_scenarios")
+    if set(contract) != CONTRACT_KEYS:
+        fail(
+            "verification contract must contain only browser_check, reasons, commands, "
+            "browser_scenarios, scenario_file, and regression_scenarios"
+        )
 
     browser_check = contract["browser_check"]
     if browser_check not in {"required", "not_required"}:
@@ -77,13 +153,41 @@ def validate(contract):
     if len(set(scenarios)) != len(scenarios):
         fail("browser_scenarios must not contain duplicates")
 
+    scenario_file = contract["scenario_file"]
+    regression = contract["regression_scenarios"]
+    if not isinstance(regression, list):
+        fail("regression_scenarios must be a list of scenario file paths")
+    for index, item in enumerate(regression):
+        require_project_path(item, f"regression_scenarios[{index}]")
+    if len(set(regression)) != len(regression):
+        fail("regression_scenarios must not contain duplicates")
+
     if browser_check == "required":
         if "not_applicable" in reasons:
             fail("required browser checks cannot use not_applicable")
         if len(scenarios) < 2:
             fail("required browser checks need happy-path and edge/error scenarios")
+        require_project_path(scenario_file, "scenario_file")
+        if scenario_file not in planned_files:
+            fail(
+                f"scenario_file {scenario_file} must be listed in the plan's Files table "
+                "(Create or Modify) so execute may write it"
+            )
+        if scenario_file in regression:
+            fail("regression_scenarios must not repeat scenario_file")
+        limit = max_regression_scenarios(project_root)
+        if len(regression) > limit:
+            fail(
+                f"regression_scenarios lists {len(regression)} files; "
+                f"verification.max_regression_scenarios allows {limit}"
+            )
+        for item in regression:
+            if not (project_root / item).is_file():
+                fail(f"regression scenario {item} does not exist")
     elif reasons != ["not_applicable"] or scenarios:
         fail("not_required browser checks require reasons [\"not_applicable\"] and no scenarios")
+    elif scenario_file is not None or regression:
+        fail("not_required browser checks require scenario_file null and no regression_scenarios")
 
     return contract
 
@@ -95,14 +199,21 @@ def load_state(state_path):
         fail(f"cannot read state {state_path}: {error}")
 
 
+def project_root(state):
+    """The project the contract's paths are relative to: a monorepo child's
+    state records its own root; a single repository's is `.`."""
+    return Path(state.get("repository_root") or ".")
+
+
 def main(argv):
     if len(argv) < 2:
         fail("usage: workflow-verification.py attach PLAN STATE | validate-state STATE")
     action = argv[1]
     if action == "attach" and len(argv) == 4:
-        contract = validate(extract_contract(Path(argv[2])))
+        text = read_plan(Path(argv[2]))
         state_path = Path(argv[3])
         state = load_state(state_path)
+        contract = validate(extract_contract(text), project_root(state), plan_file_paths(text))
         state["verification"] = contract
         state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
         return
@@ -110,7 +221,7 @@ def main(argv):
         state = load_state(Path(argv[2]))
         if "verification" not in state:
             fail("state is missing the approved verification contract")
-        validate(state["verification"])
+        validate(state["verification"], project_root(state), set(state.get("approved_files", [])))
         return
     fail("usage: workflow-verification.py attach PLAN STATE | validate-state STATE")
 

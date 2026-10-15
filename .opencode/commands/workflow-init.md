@@ -15,7 +15,8 @@ Initialize this repository for the workflow. Mode: `$ARGUMENTS`.
    - `runner`: `project` when an e2e framework is configured (`playwright.config.*`, `cypress.config.*`, `wdio.conf.*`, or an equivalent) and has at least one test; otherwise `agent-browser`.
    - `exemplar`: one representative existing e2e test, preferably one that logs in. `null` when there is none.
    - `run_command`: the manifest script or framework command that runs one e2e test file, with `{file}` for its path. `null` unless it is evident from the manifest or the framework's documented CLI.
-   When several candidates fit `login` or `exemplar`, pick none and list them under unknowns for the user to choose.
+   - `scenarios_dir`: an existing directory of human-readable Markdown browser scenarios — files of numbered steps with expected results, such as `specs/tests/` or `docs/test-scenarios/` — outside `.agent-workflow/`. `null` when there is none, which means `.agent-workflow/tests/` (`instructions.md` §Feature scenarios).
+   When several candidates fit `login`, `exemplar`, or `scenarios_dir`, pick none and list them under unknowns for the user to choose.
 4. For `existing`, inspect `.agent-workflow/architecture/` after scaffolding exists:
    - If it contains any non-README file, do not create or update architecture/requirements context automatically; preserve the existing durable context and only report the files found.
    - If it is absent, empty, or contains only `README.md`, also perform this durable-context seeding step as part of init:
@@ -27,4 +28,4 @@ Initialize this repository for the workflow. Mode: `$ARGUMENTS`.
 6. Create or refresh `.agent-workflow/runs/README.md` and `.agent-workflow/changelog/README.md` only when absent.
 7. Report created files and unknowns. Do not implement application code.
 
-Never overwrite user-authored requirements, architecture, project-profile, or user files without explicit approval. One narrow exception needs approval but not a full rewrite: when an existing `project-profile.json` has no `browser` block, detect it as in step 3, show it, and add only that key once the user agrees.
+Never overwrite user-authored requirements, architecture, project-profile, or user files without explicit approval. One narrow exception needs approval but not a full rewrite: when an existing `project-profile.json` has no `browser` block, or its `browser` block has no `scenarios_dir`, detect the missing part as in step 3, show it, and add only that key once the user agrees.

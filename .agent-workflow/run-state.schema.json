@@ -76,7 +76,7 @@
     },
     "verification": {
       "type": "object",
-      "required": ["browser_check", "reasons", "commands", "browser_scenarios"],
+      "required": ["browser_check", "reasons", "commands", "browser_scenarios", "scenario_file", "regression_scenarios"],
       "properties": {
         "browser_check": {"enum": ["required", "not_required"]},
         "reasons": {
@@ -103,6 +103,15 @@
           "type": "array",
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1}
+        },
+        "scenario_file": {
+          "type": ["string", "null"],
+          "pattern": "\\.md$"
+        },
+        "regression_scenarios": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "\\.md$"}
         }
       },
       "additionalProperties": false,
@@ -112,7 +121,8 @@
           "then": {
             "properties": {
               "reasons": {"not": {"contains": {"const": "not_applicable"}}},
-              "browser_scenarios": {"minItems": 2}
+              "browser_scenarios": {"minItems": 2},
+              "scenario_file": {"type": "string"}
             }
           }
         },
@@ -121,7 +131,9 @@
           "then": {
             "properties": {
               "reasons": {"minItems": 1, "maxItems": 1, "items": {"const": "not_applicable"}},
-              "browser_scenarios": {"maxItems": 0}
+              "browser_scenarios": {"maxItems": 0},
+              "scenario_file": {"type": "null"},
+              "regression_scenarios": {"maxItems": 0}
             }
           }
         }

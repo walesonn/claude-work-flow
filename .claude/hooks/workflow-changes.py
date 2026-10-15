@@ -66,6 +66,22 @@ def status(repo):
     return entries
 
 
+def head(repo):
+    """The current commit, or None in a repository with no commits yet.
+
+    A project initialized with `/workflow-init new` typically has no commit
+    before its first run, and `rev-parse HEAD` fails there. `head` is
+    informational only — attribution compares fingerprints — so an unborn
+    branch must not stop the baseline from being written.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "HEAD"],
+        text=True,
+        capture_output=True,
+    )
+    return result.stdout.strip() or None
+
+
 def fingerprint(repo, relative_path):
     path = repo / relative_path
     try:
@@ -114,7 +130,7 @@ def snapshot(repo, run_dir, if_absent=False):
         # For a monorepo child they are the monorepo's HEAD and the child's path
         # within it; `pre_existing_changes` keys stay child-relative.
         "repository_prefix": prefix(repo),
-        "head": run_git(repo, "rev-parse", "HEAD").decode().strip(),
+        "head": head(repo),
         "pre_existing_changes": files,
     }
     output.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n", encoding="utf-8")

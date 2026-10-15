@@ -275,7 +275,8 @@ it finds in the repository (`instructions.md` §Browser Checks):
   "login": ".claude/skills/login-dev/SKILL.md",
   "runner": "project",
   "exemplar": "e2e/checkout.spec.ts",
-  "run_command": "npx playwright test {file}"
+  "run_command": "npx playwright test {file}",
+  "scenarios_dir": "specs/tests"
 }
 ```
 
@@ -285,11 +286,39 @@ it finds in the repository (`instructions.md` §Browser Checks):
 - `runner: project` makes the reproducible test a spec in *your* framework, modelled on
   `exemplar` and run with `run_command`. `runner: agent-browser` (the default) writes the
   shell script described below.
+- `scenarios_dir` points at the directory where you already keep Markdown feature scenarios.
+  Leave it `null` and they go in `.agent-workflow/tests/` (see "Where do my feature scenarios
+  live?").
 
 Retest itself always drives the approved scenarios with `agent-browser` as an independent
 check; your project's test runs alongside it, never instead of it. If your profile predates
 the `browser` block, `/workflow-init existing` offers to add just that key, or you can write it
 yourself.
+
+### Where do my feature scenarios live?
+
+Every run with a required browser check creates or updates **one Markdown scenario file per
+feature**: numbered steps, each with an **Expected** result, written from
+`.agent-workflow/templates/test-scenario.md`. It lives in `project-profile.json` →
+`browser.scenarios_dir`, or `.agent-workflow/tests/` when that is `null`. It stays after the
+run ends, so the directory becomes a catalogue of every user-visible flow you have shipped
+(`instructions.md` §Feature scenarios).
+
+- **You approve it like any other file.** The plan names it as the contract's
+  `scenario_file` and lists it in the Files table. The verification hook refuses a required
+  browser check that has no scenario file, so the convention can't quietly lapse.
+- **Retest drives it.** Retest follows the file's steps in a real browser, and its evidence
+  names the file, scenario, and step.
+- **Earlier scenarios become regression checks.** The plan may also list existing scenario
+  files the change could break under `regression_scenarios`, at most
+  `verification.max_regression_scenarios` (default `3`). Retest replays them, and a broken
+  older flow fails the run.
+- **They are safe to commit and to replay alone.** A scenario logs in by following your login
+  file and names credentials only as environment variables, never values. Each scenario sets
+  up its own state, so one failure never cascades into the next.
+
+The scenario file is the readable specification. The reproducible test below is its
+deterministic companion, for CI and for running without an agent.
 
 ### Can I re-run the browser check myself, without an agent?
 
@@ -719,6 +748,9 @@ In `.agent-workflow/config.yml`:
 - `verification.base_url` (default `null`) — the URL the browser smoke test drives. Null
   means the browser check reports `blocked` rather than guessing an address.
 - `verification.browser_required_when` — the four browser-check triggers.
+- `verification.max_regression_scenarios` (default `3`) — how many existing feature
+  scenarios one plan may select for retest to replay as regression. See "Where do my feature
+  scenarios live?".
 - `skills.<phase>` (all default empty) — per-phase allowlist of skills that phase may
   invoke. See "How do I set up which skills a phase is allowed to use?".
 - `mcp.<phase>` — per-phase allowlist of MCP servers that phase may read from. `plan` ships

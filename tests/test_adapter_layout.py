@@ -243,8 +243,9 @@ class BrowserProfileTests(unittest.TestCase):
     def test_instructions_define_the_browser_profile(self):
         text = (ROOT / ".agent-workflow" / "instructions.md").read_text()
         self.assertIn("## Browser Checks", text)
-        for key in ("`login`", "`runner`", "`exemplar`", "`run_command`"):
+        for key in ("`login`", "`runner`", "`exemplar`", "`run_command`", "`scenarios_dir`"):
             self.assertIn(key, text)
+        self.assertIn("### Feature scenarios", text)
 
     def test_init_detects_the_browser_profile_in_every_runtime(self):
         for path in (
@@ -254,8 +255,25 @@ class BrowserProfileTests(unittest.TestCase):
         ):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 text = path.read_text()
-                for key in ("`login`", "`runner`", "`exemplar`", "`run_command`"):
+                for key in ("`login`", "`runner`", "`exemplar`", "`run_command`", "`scenarios_dir`"):
                     self.assertIn(key, text)
+
+    def test_scenario_phases_share_the_contract_keys_in_every_runtime(self):
+        """Plan sets the scenario keys and every consumer reads them."""
+        for runtime in (".claude", ".opencode"):
+            for name in (
+                "workflow-plan.md",
+                "workflow-execute.md",
+                "workflow-retest.md",
+                "workflow-review.md",
+            ):
+                path = ROOT / runtime / "agents" / name
+                with self.subTest(path=str(path.relative_to(ROOT))):
+                    text = path.read_text()
+                    self.assertIn("`scenario_file`", text)
+            plan = (ROOT / runtime / "agents" / "workflow-plan.md").read_text()
+            self.assertIn('"regression_scenarios"', plan)
+            self.assertIn("`.agent-workflow/templates/test-scenario.md`", plan)
 
 
 if __name__ == "__main__":

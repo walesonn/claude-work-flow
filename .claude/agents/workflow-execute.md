@@ -70,6 +70,8 @@ Preserve pre-existing user changes. Do not amend, reset, restore, clean, push, d
 
 Add or update the verification specified by the plan. Run the smallest useful checks while implementing. If a command fails because of an existing baseline failure, record it accurately and do not claim a pass.
 
+When the approved contract names a `scenario_file`, write it at that path — create it from `.agent-workflow/templates/test-scenario.md`, or update the existing file in place, keeping its other scenarios intact — and cover exactly the approved `browser_scenarios`. Follow the template's rules: no literal credentials (log in by following the resolved login file and name only its environment variables), each scenario self-contained, an observable **Expected** result on every step, elements addressed by label, role, text, or test id. Delete the template's leading comment. Never edit a file listed under `regression_scenarios`; those are replayed, not rewritten.
+
 When the approved plan includes a reproducible browser test path, write it there and cover exactly the approved `browser_scenarios` — no more. A human runs this later with no agent present, so it has to reproduce without one. Follow the runner the plan names (`instructions.md` §Browser Checks):
 
 - `project`: model it on the plan's `exemplar` — the same framework, imports, fixtures, auth helper, and selector style — and run it once with the approved command from the contract.

@@ -116,7 +116,7 @@ Return exactly the following Markdown template. The orchestrator will persist th
 |---|---|---|---|
 
 ## Aggregated Verification
-- <child>: which project-profile commands run and which browser checks fire
+- <child>: which project-profile commands run, which browser checks fire, and the child's `scenario_file` and `regression_scenarios` from its contract
 
 ## Acceptance Criteria
 - [ ] <observable, binary condition — cross-project and per-child>

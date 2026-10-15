@@ -131,7 +131,9 @@ Return exactly the following Markdown template. The orchestrator will persist th
       "expected_evidence": "<observable passing result>"
     }
   ],
-  "browser_scenarios": ["<happy path>", "<relevant error or edge path>"]
+  "browser_scenarios": ["<happy path>", "<relevant error or edge path>"],
+  "scenario_file": "<scenarios_dir>/<feature-slug>.md | null",
+  "regression_scenarios": ["<existing scenario file this change could break>"]
 }
 ```
 
@@ -148,5 +150,7 @@ Rules:
 - The contract is the verification scope the human approves. List every deterministic check selected from `project-profile.json` with its exact command and expected evidence. `commands` must contain at least one configured command.
 - Set `browser_check` to `required` when the proposed change has any configured browser trigger: UI, API/route, authorization, or the configured source-file threshold. Its `reasons` must name every applicable trigger, and it must contain a happy-path and a relevant error/edge scenario. Otherwise set `browser_check` to `not_required`, `reasons` to `["not_applicable"]`, and `browser_scenarios` to `[]`.
 - When `browser_check` is `required`, decide the reproducible browser test from `project-profile.json` → `browser`, exactly as `instructions.md` §Browser Checks defines. When one is planned, list one path inside the project's existing test structure in `## Files` (`Create`, or `Modify` when one is already there), name the runner (`agent-browser` or `project`), and say which approved `browser_scenarios` it must cover; for `runner: project`, also name the `exemplar` it follows and add `browser.run_command` with `{file}` substituted to `commands`. It is an ordinary approved file, so the human approves its path at this gate like any other, and the execute phase writes it. When none is planned, record why under `## Risks And Decisions`: no test directory, or a `project` runner missing its `exemplar` or `run_command` — never invent either.
+- When `browser_check` is `required`, set `scenario_file` to the feature's durable Markdown scenario in the resolved scenarios directory (`project-profile.json` → `browser.scenarios_dir`, else `.agent-workflow/tests/`), exactly as `instructions.md` §Feature scenarios defines. Reuse the file the recap's scenario inventory lists for this feature (`Modify`); otherwise name a new kebab-case file (`Create`) built from `.agent-workflow/templates/test-scenario.md`. List it in `## Files` — the hook refuses the contract otherwise — and say it must cover exactly the approved `browser_scenarios`. A bug fix adds a scenario that reproduces the bug. When `browser_check` is `not_required`, set `scenario_file` to `null`.
+- Select `regression_scenarios` from the recap's scenario inventory: existing scenario files whose flows the change could break, at most `verification.max_regression_scenarios` from `config.yml`, never repeating `scenario_file`. Justify each under `## Risks And Decisions`, or state that none applies; an empty list is valid. When `browser_check` is `not_required`, it is `[]`. In repair mode, keep every scenario and regression file the failed contract had.
 - Do not include broad cleanup, drive-by refactors, commits, pushes, deployments, or destructive operations.
 - If information is missing, put a specific question under Risks And Decisions and stop planning that part.
